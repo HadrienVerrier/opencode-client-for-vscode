@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3
+
+- The GUI embedded is OpenCode 2.4.3; the status bar's version check follows it.
+- The composer lane accepts plugin rows, including above the prompt of a draft before its session exists, and
+  plugins can send one attached part.
+
 ## 0.2.2
 
 - A server on a newer minor version (2.3.0 with a GUI built for 2.2.7) no longer shows a warning written
