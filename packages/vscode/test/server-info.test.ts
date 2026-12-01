@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { basicAuth, checkServer, compatible, normalizeServerUrl, parseServerUrl } from "../src/extension/server-info"
+import { basicAuth, checkServer, compatible, GUI_VERSION, normalizeServerUrl, parseServerUrl } from "../src/extension/server-info"
 
 test("normalizes a server url", () => {
   expect(normalizeServerUrl(" 127.0.0.1:4096 ")).toBe("http://127.0.0.1:4096")
@@ -39,11 +39,11 @@ test("checks a healthy server", async () => {
     fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
       seen.url = String(input)
       seen.authorization = new Headers(init?.headers).get("authorization") ?? undefined
-      return new Response(JSON.stringify({ version: "2.2.7" }), { status: 200 })
+      return new Response(JSON.stringify({ version: GUI_VERSION }), { status: 200 })
     }) as typeof fetch,
   })
 
-  expect(result).toEqual({ ok: true, version: "2.2.7", compatible: true })
+  expect(result).toEqual({ ok: true, version: GUI_VERSION, compatible: true })
   expect(seen.url).toBe("http://127.0.0.1:4096/api/info")
   expect(seen.authorization).toBe(basicAuth("secret"))
 })
@@ -84,7 +84,9 @@ test("reports an unreachable server", async () => {
 })
 
 test("pairs versions by major and minor", () => {
-  expect(compatible("2.2.6")).toBe(true)
-  expect(compatible("2.3.0")).toBe(false)
-  expect(compatible("3.2.0")).toBe(false)
+  const [major, minor] = GUI_VERSION.split(".")
+
+  expect(compatible(`${major}.${minor}.6`)).toBe(true)
+  expect(compatible(`${major}.${Number(minor) + 1}.0`)).toBe(false)
+  expect(compatible(`${Number(major) + 1}.${minor}.0`)).toBe(false)
 })

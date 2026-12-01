@@ -1,5 +1,5 @@
 diff --git a/packages/app/src/composer/attachments/attachments.css b/packages/app/src/composer/attachments/attachments.css
-index be74198b07..3533d664ce 100644
+index be74198b..3533d664 100644
 --- a/packages/app/src/composer/attachments/attachments.css
 +++ b/packages/app/src/composer/attachments/attachments.css
 @@ -99,6 +99,16 @@
@@ -20,7 +20,7 @@ index be74198b07..3533d664ce 100644
      visibility: hidden;
    }
 diff --git a/packages/app/src/composer/comment-note.ts b/packages/app/src/composer/comment-note.ts
-index 47ed31c5fc..d8cf25005b 100644
+index 3d8d084d..0af8e96a 100644
 --- a/packages/app/src/composer/comment-note.ts
 +++ b/packages/app/src/composer/comment-note.ts
 @@ -23,6 +23,8 @@ export const PromptAttachmentReference = Persistence.struct({
@@ -33,10 +33,10 @@ index 47ed31c5fc..d8cf25005b 100644
  
  export type PromptAttachmentReference = typeof PromptAttachmentReference.Type
 diff --git a/packages/app/src/composer/request.test.ts b/packages/app/src/composer/request.test.ts
-index 1382d66a24..2342de5860 100644
+index d9ee91d5..a4ddca57 100644
 --- a/packages/app/src/composer/request.test.ts
 +++ b/packages/app/src/composer/request.test.ts
-@@ -314,4 +314,23 @@ describe("buildPromptRequest", () => {
+@@ -357,4 +357,23 @@ describe("buildPromptRequest", () => {
  
      expect(result.files.map((file) => file.uri)).toEqual([row.uri])
    })
@@ -61,7 +61,7 @@ index 1382d66a24..2342de5860 100644
 +  })
  })
 diff --git a/packages/app/src/composer/request.ts b/packages/app/src/composer/request.ts
-index 7009d7aae6..47df143153 100644
+index a4ec4761..8bbc09fb 100644
 --- a/packages/app/src/composer/request.ts
 +++ b/packages/app/src/composer/request.ts
 @@ -89,6 +89,32 @@ const isSkillAttachment = (part: Prompt[number]): part is SkillPart => part.type
@@ -97,7 +97,7 @@ index 7009d7aae6..47df143153 100644
  /** The sent form of a note: optional display fields, link and live subject travel only when present. */
  export function noteComment(item: NoteContextItem, comment: string) {
    const note: NoteComment = {
-@@ -212,15 +238,14 @@ export function buildPromptRequest(input: BuildPromptRequestInput): PromptReques
+@@ -212,10 +238,9 @@ export function buildPromptRequest(input: BuildPromptRequestInput): PromptReques
      name: attachment.sourcePath ?? attachment.filename,
    }))
  
@@ -110,15 +110,18 @@ index 7009d7aae6..47df143153 100644
 +  const attachments = attachmentReferences(input)
  
    return {
-     text: [
-       ...(text.trim() ? [text] : []),
--      ...attachments.map(formatAttachmentReference),
-+      ...pathReferences(input.prompt).map(formatAttachmentReference),
-       ...comments.map((comment) => {
-         if (comment.type === "note") return formatNoteComment(comment)
+     // Quotes lead, like an email reply, and the rest follows the user's own text.
+@@ -223,7 +248,7 @@ export function buildPromptRequest(input: BuildPromptRequestInput): PromptReques
+       ...comments.flatMap((comment) => (comment.type === "quote" ? [formatQuoteComment(comment)] : [])),
+       [
+         ...(text.trim() ? [text] : []),
+-        ...attachments.map(formatAttachmentReference),
++        ...pathReferences(input.prompt).map(formatAttachmentReference),
+         ...comments.flatMap((comment) => {
+           if (comment.type === "note") return [formatNoteComment(comment)]
  
 diff --git a/packages/app/src/composer/submit.ts b/packages/app/src/composer/submit.ts
-index 1dd260ad89..b9f4517bd4 100644
+index 5fb6b49e..31a87edd 100644
 --- a/packages/app/src/composer/submit.ts
 +++ b/packages/app/src/composer/submit.ts
 @@ -12,7 +12,7 @@ import type {
@@ -130,7 +133,7 @@ index 1dd260ad89..b9f4517bd4 100644
  import { getDirectory, getFilename } from "@opencode/util/path"
  import { setCursorPosition } from "./editor/dom"
  import { blobDataUrl, resolveBlobUrl } from "@/runtime/persistence/drafts"
-@@ -483,9 +483,7 @@ function handoffMessage(
+@@ -613,9 +613,7 @@ function handoffMessage(
      })),
      metadata: {
        displayText: text,
@@ -142,7 +145,7 @@ index 1dd260ad89..b9f4517bd4 100644
          if (item.type === "quote") return [quoteComment(item)]
  
 diff --git a/packages/app/src/new-session/screen.tsx b/packages/app/src/new-session/screen.tsx
-index 9e50542095..3d55e5076d 100644
+index 9e505420..bd4d042b 100644
 --- a/packages/app/src/new-session/screen.tsx
 +++ b/packages/app/src/new-session/screen.tsx
 @@ -3,9 +3,11 @@ import { useNewSessionLocationDialog } from "@/new-session/location/dialog"
@@ -165,7 +168,7 @@ index 9e50542095..3d55e5076d 100644
 +  // The draft's screen, so plugin rows above the prompt work before the session exists. It has no quotes to offer, and
 +  // no plugin command routes through the draft's focus, which the app tracks itself.
 +  const surface = createScreenSurface(() => false)
-+  surface.bindPrompt({ quotable: () => false, focus: model.restoreFocus, focused: () => false })
++  surface.bindPrompt({ quotable: () => false, focus: model.restoreFocus, focused: () => false, delivery: () => undefined, send: () => {} })
 +  onCleanup(usePluginAttachment().screen(surface.screen))
 +
    const project = createPromptProjectController({ controls: composer.project })
@@ -187,10 +190,10 @@ index 9e50542095..3d55e5076d 100644
      </div>
    )
 diff --git a/packages/app/src/new-session/view.tsx b/packages/app/src/new-session/view.tsx
-index 8bb849109f..033a249fc5 100644
+index 11418fc2..a7c48245 100644
 --- a/packages/app/src/new-session/view.tsx
 +++ b/packages/app/src/new-session/view.tsx
-@@ -20,6 +20,8 @@ import { createPresence } from "@/runtime/presence"
+@@ -16,6 +16,8 @@ import { Schema } from "effect"
  import { Composer } from "@/composer/composer"
  import { ComposerDropzone } from "@/composer/dropzone"
  import type { ComposerModel } from "@/composer/model"
@@ -199,31 +202,35 @@ index 8bb849109f..033a249fc5 100644
  import {
    PromptProjectAddButton,
    type PromptProject,
-@@ -61,6 +63,7 @@ export function NewSessionView(props: {
+@@ -58,6 +60,7 @@ export function NewSessionView(props: {
    project: PromptProjectController
    workspace: NewSessionWorkspaceController
    location: ReturnType<typeof useNewSessionLocationDialog>
-+  screen: SessionScreen
++  screen?: SessionScreen
  }) {
    const [onboarding, setOnboarding, , onboardingReady] = persisted(
      Persist.global("workspace-onboarding"),
-@@ -113,6 +116,14 @@ export function NewSessionView(props: {
+@@ -111,6 +114,18 @@ export function NewSessionView(props: {
              />
              <div class="mt-8 flex flex-col gap-3">
                <div data-slot="new-session-composer" class="flex flex-col gap-1">
-+                <PluginSlot
-+                  at="composer.lane"
-+                  input={{
-+                    get screen() {
-+                      return props.screen
-+                    },
-+                  }}
-+                />
++                <Show when={props.screen}>
++                  {(screen) => (
++                    <PluginSlot
++                      at="composer.lane"
++                      input={{
++                        get screen() {
++                          return screen()
++                        },
++                      }}
++                    />
++                  )}
++                </Show>
                  <div class="relative z-10">
                    <Composer model={props.composer} />
                  </div>
 diff --git a/packages/app/src/runtime/platform/platform.tsx b/packages/app/src/runtime/platform/platform.tsx
-index 38a12334f2..2859128a32 100644
+index c8f9e6f6..9ed73643 100644
 --- a/packages/app/src/runtime/platform/platform.tsx
 +++ b/packages/app/src/runtime/platform/platform.tsx
 @@ -39,6 +39,12 @@ type PlatformBase = {
@@ -240,10 +247,10 @@ index 38a12334f2..2859128a32 100644
    openExternal(url: string): void
  
 diff --git a/packages/app/src/runtime/plugin/host-apis.tsx b/packages/app/src/runtime/plugin/host-apis.tsx
-index d74740f03a..99140ab0a0 100644
+index 479e51ae..9913ce44 100644
 --- a/packages/app/src/runtime/plugin/host-apis.tsx
 +++ b/packages/app/src/runtime/plugin/host-apis.tsx
-@@ -445,13 +445,8 @@ export function createHostApis() {
+@@ -453,13 +453,8 @@ export function createHostApis() {
      }),
      // No command is registered before the interface mounts.
      commands: () => ({ run: (id) => untrack(attached)?.run(id) ?? false }),
@@ -260,10 +267,10 @@ index d74740f03a..99140ab0a0 100644
      layout: (plugin) => ({
        narrow,
 diff --git a/packages/app/src/runtime/plugin/mounted-session.ts b/packages/app/src/runtime/plugin/mounted-session.ts
-index fba59dead4..c3ec148a8e 100644
+index 6ec6c572..944827ea 100644
 --- a/packages/app/src/runtime/plugin/mounted-session.ts
 +++ b/packages/app/src/runtime/plugin/mounted-session.ts
-@@ -11,35 +11,14 @@ import {
+@@ -11,36 +11,14 @@ import {
    untrack,
    type Accessor,
  } from "solid-js"
@@ -271,6 +278,7 @@ index fba59dead4..c3ec148a8e 100644
 -  BackgroundTask,
 -  Comments,
 -  Composer,
+-  ComposerDelivery,
 -  Files,
 -  LineRange,
 -  ServerRef,
@@ -301,9 +309,20 @@ index fba59dead4..c3ec148a8e 100644
  
  const noTasks: readonly BackgroundTask[] = []
  
-@@ -51,18 +30,12 @@ type ObjectRoot = { dispose?: () => void }
+@@ -51,30 +29,13 @@ type ObjectRoot = { dispose?: () => void }
+  * The routed session as plugins see it: one frozen object per routed session, a new one each time the screen
   * routes another session, and the `SessionScreen` that owns the route-following files, comments and composer.
   */
+-/** What the session screen's composer view gives plugins' `Composer`. */
+-export type ScreenPrompt = {
+-  quotable: Accessor<boolean>
+-  focus: () => void
+-  focused: () => boolean
+-  delivery: Accessor<ComposerDelivery | undefined>
+-  /** Sends the attached part with this key as its own prompt; does nothing while `delivery` is undefined. */
+-  send: (key: string, comment: string) => void
+-}
+-
  export function createMountedSession(session: SessionModel) {
 -  const file = useFile()
 -  const comments = useComments()
@@ -315,13 +334,14 @@ index fba59dead4..c3ec148a8e 100644
    const attachment = usePluginAttachment()
    // The composer region owns background tasks and is created after the view.
    const [background, setBackground] = createSignal<Accessor<readonly BackgroundTask[]>>()
--  // The screen's composer view, created after this object, says whether it takes quotes and focuses its prompt.
--  const [prompt, setPrompt] = createSignal<{ quotable: Accessor<boolean>; focus: () => void; focused: () => boolean }>()
+-  // The screen's composer view, created after this object, says whether it takes quotes, focuses its prompt and sends
+-  // one attached part.
+-  const [prompt, setPrompt] = createSignal<ScreenPrompt>()
 +  const surface = createScreenSurface(() => session.data.isChild())
  
    const serverRef: ServerRef = {
      get id() {
-@@ -97,195 +70,6 @@ export function createMountedSession(session: SessionModel) {
+@@ -109,207 +70,6 @@ export function createMountedSession(session: SessionModel) {
      },
    }
  
@@ -511,15 +531,29 @@ index fba59dead4..c3ec148a8e 100644
 -    },
 -    update: (id, patch) => write((draft) => draft.context.updateComment(id, patch)),
 -    detach: (id) => write((draft) => draft.context.removeComment(id)),
+-    delivery: () => (session.data.isChild() ? undefined : prompt()?.delivery()),
+-    send(commentID) {
+-      if (session.data.isChild()) return
+-
+-      // Behind the writes still waiting, so it finds a part an `attach` just before it added.
+-      write((draft) => {
+-        const item = draft.context.items().find((entry) => entry.commentID === commentID)
+-
+-        if (item) prompt()?.send(item.key, item.comment ?? "")
+-      })
+-    },
 -    focused: () => !!prompt()?.focused(),
 -  }
 -
-   // Each object's memos live in its own root, which ends when the next object replaces it: a kept object stops
+-  // Each object's memos live in its own root, which ends when the next object replaces it: a kept object stops
    // updating `project`, `listedProject` and `local`, and its other fields keep reading this session's data.
    const create = (input: { id: string; directory: string; tab: string; visit: object }): MountedSession => {
-@@ -343,11 +127,7 @@ export function createMountedSession(session: SessionModel) {
+     const id = input.id
+@@ -365,12 +125,9 @@ export function createMountedSession(session: SessionModel) {
+     return view
    }
  
++
    // One object while this screen is mounted, whichever session it routes: its models follow the route.
 -  const screen: SessionScreen = Object.freeze({
 -    file: files,
@@ -530,23 +564,22 @@ index fba59dead4..c3ec148a8e 100644
  
    const owner = getOwner()
    const root: ObjectRoot = {}
-@@ -392,7 +172,6 @@ export function createMountedSession(session: SessionModel) {
+@@ -415,6 +172,6 @@ export function createMountedSession(session: SessionModel) {
      screen,
      view: mounted,
      bindBackground: (tasks: Accessor<readonly BackgroundTask[]>) => setBackground(() => tasks),
--    bindPrompt: (value: { quotable: Accessor<boolean>; focus: () => void; focused: () => boolean }) =>
--      setPrompt(() => value),
+-    bindPrompt: (value: ScreenPrompt) => setPrompt(() => value),
 +    bindPrompt: surface.bindPrompt,
    }
  }
 diff --git a/packages/app/src/runtime/plugin/screen-surface.ts b/packages/app/src/runtime/plugin/screen-surface.ts
 new file mode 100644
-index 0000000000..8af67dcb28
+index 00000000..a1c24516
 --- /dev/null
 +++ b/packages/app/src/runtime/plugin/screen-surface.ts
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,260 @@
 +import { batch, createSignal, onCleanup, untrack, type Accessor } from "solid-js"
-+import type { Comments, Composer, Files, LineRange, SessionScreen } from "@opencode/plugin/gui"
++import type { Comments, Composer, ComposerDelivery, Files, LineRange, SessionScreen } from "@opencode/plugin/gui"
 +import { useComments } from "@/composer/comments"
 +import { createComposerEditorActions } from "@/composer/editor/actions"
 +import { useComposerState } from "@/composer/persistence"
@@ -562,7 +595,14 @@ index 0000000000..8af67dcb28
 +} from "./composer-write-machine"
 +
 +/** What the composer view tells plugins about its prompt, once it renders. */
-+export type ScreenPrompt = { quotable: Accessor<boolean>; focus: () => void; focused: () => boolean }
++export type ScreenPrompt = {
++  quotable: Accessor<boolean>
++  focus: () => void
++  focused: () => boolean
++  delivery: Accessor<ComposerDelivery | undefined>
++  /** Sends the attached part with this key as its own prompt; does nothing while `delivery` is undefined. */
++  send: (key: string, comment: string) => void
++}
 +
 +/**
 + * The plugin-facing screen of one composer: its workspace files, its line comments and the prompt it edits. A session
@@ -574,7 +614,8 @@ index 0000000000..8af67dcb28
 +  const composer = useComposerState()
 +  const local = useLocal()
 +  const location = useWorkspaceLocation()
-+  // The composer view is created after this surface and says whether it takes quotes and focuses its prompt.
++  // The composer view is created after this surface and says whether it takes quotes, focuses its prompt and sends one
++  // attached part.
 +  const [prompt, setPrompt] = createSignal<ScreenPrompt>()
 +
 +  const files: Files = {
@@ -641,8 +682,9 @@ index 0000000000..8af67dcb28
 +    active: { current: comments.active, set: (value) => void comments.setActive(value) },
 +  }
 +
-+  // A write before the composer's draft loads would replace the stored draft, so it waits for the load and then applies
-+  // to that prompt (`composer-write-machine.ts`). Later writes to it queue behind to keep call order.
++  // A write before the routed session's draft loads would replace the stored draft, so it waits for the load and then
++  // applies to that session (`composer-write-machine.ts`). Later writes to that session queue behind it to keep call
++  // order; other sessions' drafts do not wait for it.
 +  const writes = { state: createComposerWriteState<ComposerStateValue>() }
 +  // Events an effect raises synchronously, such as a write a queued write makes, wait behind that effect.
 +  const queue: ComposerWriteEvent<ComposerStateValue>[] = []
@@ -704,7 +746,7 @@ index 0000000000..8af67dcb28
 +    if (!isChild()) write((target) => apply(createComposerEditorActions(target.store)))
 +  }
 +
-+  const pluginComposer: Composer = {
++  const composerRef: Composer = {
 +    text: () =>
 +      isChild()
 +        ? ""
@@ -769,25 +811,38 @@ index 0000000000..8af67dcb28
 +    },
 +    update: (id, patch) => write((draft) => draft.context.updateComment(id, patch)),
 +    detach: (id) => write((draft) => draft.context.removeComment(id)),
++    delivery: () => (isChild() ? undefined : prompt()?.delivery()),
++    send(commentID) {
++      if (isChild()) return
++
++      // Behind the writes still waiting, so it finds a part an `attach` just before it added.
++      write((draft) => {
++        const item = draft.context.items().find((entry) => entry.commentID === commentID)
++
++        if (item) prompt()?.send(item.key, item.comment ?? "")
++      })
++    },
 +    focused: () => !!prompt()?.focused(),
 +  }
 +
++  // Each object's memos live in its own root, which ends when the next object replaces it: a kept object stops
++
++  // One object while this screen is mounted, whichever session it routes: its models follow the route.
 +  const screen: SessionScreen = Object.freeze({
 +    file: files,
 +    comment,
-+    composer: pluginComposer,
++    composer: composerRef,
 +  })
-+
 +  return {
 +    screen,
 +    bindPrompt: (value: ScreenPrompt) => setPrompt(() => value),
 +  }
 +}
 diff --git a/packages/app/src/runtime/server/runtime.tsx b/packages/app/src/runtime/server/runtime.tsx
-index dfccc14193..2ecf994f7d 100644
+index 832a6773..f0829b4b 100644
 --- a/packages/app/src/runtime/server/runtime.tsx
 +++ b/packages/app/src/runtime/server/runtime.tsx
-@@ -41,6 +41,7 @@ import { useLanguage } from "@/runtime/i18n/language"
+@@ -42,6 +42,7 @@ import { useLanguage } from "@/runtime/i18n/language"
  import { showToast } from "@/shell/notifications/toast"
  import { formatServerError } from "./errors"
  import { useSettings } from "@/settings/model"
@@ -795,7 +850,7 @@ index dfccc14193..2ecf994f7d 100644
  import { timelinePreset } from "@opencode/session-ui/timeline/detail"
  import type { SessionInfo } from "@opencode/client/promise"
  import { projectForSession } from "@/shell/layout/helpers"
-@@ -201,6 +202,7 @@ function createServerController(
+@@ -206,6 +207,7 @@ function createServerController(
  ) {
    const language = useLanguage()
    const settings = useSettings()
@@ -803,7 +858,7 @@ index dfccc14193..2ecf994f7d 100644
    const tabs = useTabs()
    const currentRoute = useCurrentRoute()
    const connKey = ServerConnection.key(conn)
-@@ -214,7 +216,9 @@ function createServerController(
+@@ -219,7 +221,9 @@ function createServerController(
        listen: (handler) => sdk.event.listen((event) => handler({ name: event.type, details: event })),
      },
      connection: sdk.connection,
@@ -814,7 +869,7 @@ index dfccc14193..2ecf994f7d 100644
      // The timeline shows tool output as text only, so screenshots in tool results never need their bytes here.
      omitToolFileData: true,
      onError(error) {
-@@ -334,6 +338,17 @@ function createServerController(
+@@ -349,6 +353,17 @@ function createServerController(
        })
    }
  
@@ -833,23 +888,21 @@ index dfccc14193..2ecf994f7d 100644
      data,
      sdk,
 diff --git a/packages/app/src/session/composer/region.tsx b/packages/app/src/session/composer/region.tsx
-index d1432a66e1..d05c765682 100644
+index 9d8471e3..6a5bc98b 100644
 --- a/packages/app/src/session/composer/region.tsx
 +++ b/packages/app/src/session/composer/region.tsx
-@@ -40,6 +40,7 @@ import { SessionQueuePanel } from "./queue-panel"
- import { SessionGoLimitTray } from "./go-limit-tray"
- import { SessionActivityChips, type SessionActivityItem } from "./activity-chips"
+@@ -42,6 +42,7 @@ import { SessionGoLimitTray } from "./go-limit-tray"
+ import { SessionFreeLimitPanel, useFreeLimit } from "./free-limit-panel"
+ import { reuseActivityItems, SessionActivityChips, type SessionActivityItem } from "./activity-chips"
  import { SessionComposerLane, useComposerLaneAlignment } from "./composer-lane"
 +import { PluginSlot } from "@/runtime/plugin/render"
  import { SessionTodoPill } from "./todo-pill"
  import { sessionTodos, todoFinished } from "./todos"
  import { useOpenSessionRoute } from "../session-identity-header"
-@@ -594,8 +595,26 @@ export function ActiveSessionComposerRegion(props: {
+@@ -637,6 +638,25 @@ export function ActiveSessionComposerRegion(props: {
              <Show when={todosVisible()}>
                <SessionTodoPill todos={todos()} />
              </Show>
--            <SessionPluginPills session={props.view()} screen={props.screen} alignment={alignment} />
--          </SessionComposerLane>
 +            <PluginSlot
 +              at="session.composer"
 +              input={{
@@ -869,15 +922,28 @@ index d1432a66e1..d05c765682 100644
 +                },
 +              }}
 +            />
-+            <SessionPluginPills session={props.view()} screen={props.screen} alignment={alignment} />          </SessionComposerLane>
+             <SessionPluginPills session={props.view()} screen={props.screen} alignment={alignment} />
+           </SessionComposerLane>
            <SessionQueuePanel queue={props.model.queue} hidden={props.model.region.state.blocked()} />
-           <SessionGoLimitTray
-             sessionID={props.session.identity.params.id}
+diff --git a/packages/app/src/session/screen.tsx b/packages/app/src/session/screen.tsx
+index fa9b866d..a2177475 100644
+--- a/packages/app/src/session/screen.tsx
++++ b/packages/app/src/session/screen.tsx
+@@ -27,7 +27,8 @@ import { createWebLinks, PluginLinks } from "@/runtime/plugin/render"
+ import { createPanelSidebar, createRegion, MobilePanel } from "@/runtime/plugin/panels"
+ import { createMobileViews, MobileViewTabs } from "@/runtime/plugin/mobile"
+ import { usePluginAttachment } from "@/runtime/plugin/host-apis"
+-import { createMountedSession, type ScreenPrompt } from "@/runtime/plugin/mounted-session"
++import { createMountedSession } from "@/runtime/plugin/mounted-session"
++import type { ScreenPrompt } from "@/runtime/plugin/screen-surface"
+ import { useUsageExceededDialogs } from "./usage-exceeded-dialogs"
+ import { SessionErrorFallback } from "./route-error"
+ import { createSessionScreenLayout } from "./screen-layout"
 diff --git a/packages/gui-plugins/AGENTS.md b/packages/gui-plugins/AGENTS.md
-index 7230a69b77..7f67428cf3 100644
+index ebe85dcc..a68aad19 100644
 --- a/packages/gui-plugins/AGENTS.md
 +++ b/packages/gui-plugins/AGENTS.md
-@@ -39,7 +39,7 @@ An instance lives from `setup` until it is disabled, reloaded, removed, or its w
+@@ -41,7 +41,7 @@ An instance lives from `setup` until it is disabled, reloaded, removed, or its w
  - Everything registered through `ctx` (contributions, contracts, Ipc listeners, dialogs, embeds) is withdrawn with the current owner (a component, a `createKeyed` run), else with the instance. `ctx.dialogs.open` returns a handle whose `close()` closes that dialog alone. Anything else you start (timers, DOM listeners, subscriptions) needs teardown: in the window, Solid's `onCleanup` (setup runs under the plugin's root owner); in main, `ctx.onCleanup`, which runs at once when the instance is already gone. `setup` may instead return a cleanup, as server and TUI plugins do; window `setup` stays synchronous.
  - Window `setup` is synchronous: an async one fails to compile, and the host fails it at runtime. Put async work in `createKeyed` or `createLatest`, with `ctx.signal` or a signal derived from it. Only main `setup` may be async. After every `await`, return if `ctx.signal` aborted before touching state or contributing; there is no owner after an `await`, so window teardown that starts later listens to `ctx.signal`. Pass the signal to Ipc calls and long work. Methods without an input schema take options only, e.g. `pairing.screenActive({ signal })`.
  - Never keep a value from a shorter lifetime in a longer one. Read a server's `client`, `data` and `url` from its live `ServerRef` each time: a restarted or re-authenticated server gets a new controller under the same id. Keep per-session state in a session-scoped store, or in a map keyed by `session.key` that you prune.
@@ -887,10 +953,10 @@ index 7230a69b77..7f67428cf3 100644
  
  ## Failure is part of the contract
 diff --git a/packages/gui-plugins/README.md b/packages/gui-plugins/README.md
-index d3a685c55a..0cc914ae01 100644
+index 8af04783..5531edd3 100644
 --- a/packages/gui-plugins/README.md
 +++ b/packages/gui-plugins/README.md
-@@ -135,7 +135,7 @@ flowchart LR
+@@ -138,7 +138,7 @@ flowchart LR
  - A session that moves to another directory gets a new object too, with the new `directory` and the same `key` and `visit`. Key per-session state by `key`.
  - Renders stay mounted. The host hands them the next object through a reactive getter, so read `props.session` (panels), `input.session` (slots) or `state.session` (tab labels) where you use it, and never copy it into a variable.
  - The workspace files, line comments and composer follow the route, so they belong to the session screen. An action through it targets the session routed at that moment. Read it inside a render or a handler, not once in setup. Key per-screen state, such as cached tab objects, by the screen; key per-session state by `session.key`.
@@ -900,10 +966,10 @@ index d3a685c55a..0cc914ae01 100644
  - Render effects can run before public publication too: change-list views call `Changes.watch(input.screen, source)`, not `ctx.screen.current()`, so their first demand is never lost.
  - `fallback: true` opts a tab into selection when the stored selection is missing or cannot be selected; false or omission opts out. The host takes the first eligible regular tab, then a built-in's `first` tab, then a pinned tab, preserving order within each tier. Closing a tab still selects its neighbour.
 diff --git a/packages/plugin/src/gui/context.ts b/packages/plugin/src/gui/context.ts
-index 921f64623d..a0e1dbef92 100644
+index 334332bc..860b6d30 100644
 --- a/packages/plugin/src/gui/context.ts
 +++ b/packages/plugin/src/gui/context.ts
-@@ -110,8 +110,8 @@ export interface Context extends BaseContext {
+@@ -112,8 +112,8 @@ export interface Context extends BaseContext {
     */
    readonly sessions: Sessions
    /**
@@ -915,7 +981,7 @@ index 921f64623d..a0e1dbef92 100644
     * @example
     * ```ts
 diff --git a/packages/plugin/src/gui/host-apis.ts b/packages/plugin/src/gui/host-apis.ts
-index fe7fc28731..a78c103a81 100644
+index 2e738b99..b8757a91 100644
 --- a/packages/plugin/src/gui/host-apis.ts
 +++ b/packages/plugin/src/gui/host-apis.ts
 @@ -456,6 +456,11 @@ export interface ComposerFile {
@@ -930,7 +996,7 @@ index fe7fc28731..a78c103a81 100644
    /** The user's comment on the attachment. */
    comment?: string
    /** The id that `Composer.update` and `detach` take. */
-@@ -637,6 +642,14 @@ export interface Composer {
+@@ -649,6 +654,14 @@ export interface Composer {
     * @param part - The part to attach.
     */
    attach(part: ComposerFile | ComposerNote | ComposerQuote): void
@@ -945,7 +1011,7 @@ index fe7fc28731..a78c103a81 100644
    /**
     * Whether the composer takes quotes now. False in a subagent's session, which has no composer, and while the
     * composer runs shell commands. Reactive.
-@@ -746,6 +759,9 @@ export interface MountedSession extends SessionRef {
+@@ -783,6 +796,9 @@ export interface MountedSession extends SessionRef {
   * B, then A again. It follows the route on purpose: its files, comments and composer are the screen's workspace models,
   * and every action through them targets the session routed at that moment. Read it where you act, or pass it to the
   * views that render inside it; a `MountedSession` you keep never acts on another session.
@@ -955,7 +1021,7 @@ index fe7fc28731..a78c103a81 100644
   */
  export interface SessionScreen {
    /** The routed workspace's files. */
-@@ -759,10 +775,10 @@ export interface SessionScreen {
+@@ -796,10 +812,10 @@ export interface SessionScreen {
  /** The session screen, while it routes the mounted session. */
  export interface Screen {
    /**
@@ -971,10 +1037,10 @@ index fe7fc28731..a78c103a81 100644
    current(): SessionScreen | undefined
  }
 diff --git a/packages/plugin/src/gui/registries.ts b/packages/plugin/src/gui/registries.ts
-index 09481f4dab..2c16385d6f 100644
+index 322a79f2..e0b921ab 100644
 --- a/packages/plugin/src/gui/registries.ts
 +++ b/packages/plugin/src/gui/registries.ts
-@@ -897,6 +897,21 @@ export interface SlotMap {
+@@ -914,6 +914,21 @@ export interface SlotMap {
      /** The routed session; a new object when another session is routed. */
      readonly session: MountedSession
    }
@@ -997,7 +1063,7 @@ index 09481f4dab..2c16385d6f 100644
  
  /** Content for one of the host's slots, typed by `at`. */
 diff --git a/packages/session-ui/src/actions.ts b/packages/session-ui/src/actions.ts
-index 08ce7de03c..914c571f25 100644
+index 08ce7de0..914c571f 100644
 --- a/packages/session-ui/src/actions.ts
 +++ b/packages/session-ui/src/actions.ts
 @@ -32,6 +32,8 @@ export type SessionUserAttachmentReference = {
@@ -1010,10 +1076,10 @@ index 08ce7de03c..914c571f25 100644
  
  export type SessionUserActions = {
 diff --git a/packages/session-ui/src/message/message-content.tsx b/packages/session-ui/src/message/message-content.tsx
-index dc5fff005c..7cf21435f7 100644
+index 1d7a41a6..0ceaed63 100644
 --- a/packages/session-ui/src/message/message-content.tsx
 +++ b/packages/session-ui/src/message/message-content.tsx
-@@ -507,7 +507,7 @@ export function CurrentUserMessageDisplay(props: {
+@@ -477,7 +477,7 @@ export function CurrentUserMessageDisplay(props: {
        <div data-slot="user-message-attachments">
          <For each={references()}>
            {(file) => (
@@ -1022,7 +1088,7 @@ index dc5fff005c..7cf21435f7 100644
                {typeLabel(file.name, file.mime, i18n.t("ui.common.file"))}
              </AttachmentCard>
            )}
-@@ -806,6 +806,15 @@ function UserMessageFold(props: {
+@@ -730,6 +730,15 @@ function UserMessageFold(props: {
    )
  }
  
