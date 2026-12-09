@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4
+
+- The GUI embedded is OpenCode 2.5.0; the status bar's version check follows it.
+- A file whose stored path repeats the workspace directory (`workspace//home/...`) sends the file the user
+  attached instead of failing with `Unable to read attachment`.
+
 ## 0.2.3
 
 - The GUI embedded is OpenCode 2.4.3; the status bar's version check follows it.

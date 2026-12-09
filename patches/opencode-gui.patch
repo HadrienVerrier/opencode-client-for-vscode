@@ -20,27 +20,39 @@ index be74198b..3533d664 100644
      visibility: hidden;
    }
 diff --git a/packages/app/src/composer/comment-note.ts b/packages/app/src/composer/comment-note.ts
-index 3d8d084d..0af8e96a 100644
+index 14c5031c..222961ed 100644
 --- a/packages/app/src/composer/comment-note.ts
 +++ b/packages/app/src/composer/comment-note.ts
-@@ -23,6 +23,8 @@ export const PromptAttachmentReference = Persistence.struct({
+@@ -30,6 +30,8 @@ export const PromptAttachmentReference = Persistence.struct({
    name: Schema.String,
    mime: Schema.String,
    path: Schema.String,
 +  // The lines the user shared, when only part of the file was attached.
 +  selection: Persistence.optional(FileSelection),
+   mentions: Persistence.optional(Persistence.array(PromptAttachmentMention)),
  })
  
- export type PromptAttachmentReference = typeof PromptAttachmentReference.Type
 diff --git a/packages/app/src/composer/request.test.ts b/packages/app/src/composer/request.test.ts
-index d9ee91d5..a4ddca57 100644
+index 5d98f0ea..1c939e72 100644
 --- a/packages/app/src/composer/request.test.ts
 +++ b/packages/app/src/composer/request.test.ts
-@@ -357,4 +357,23 @@ describe("buildPromptRequest", () => {
- 
+@@ -335,6 +335,12 @@ describe("buildPromptRequest", () => {
+       context: true,
+       uri: "file:///D:/workspace/app/src/utils/helper.ts",
+     },
++    {
++      dir: "/repo",
++      path: "/repo//home/user/file.ts",
++      context: true,
++      uri: "file:///home/user/file.ts",
++    },
+   ])("resolves $path in $dir to a file URI", (row) => {
+     const result = buildPromptRequest({
+       prompt: row.context
+@@ -358,6 +364,25 @@ describe("buildPromptRequest", () => {
      expect(result.files.map((file) => file.uri)).toEqual([row.uri])
    })
-+
+ 
 +  test("keeps an attached file and its lines for the timeline", () => {
 +    const selection = { startLine: 18, startChar: 0, endLine: 19, endChar: 0 }
 +    const result = buildPromptRequest({
@@ -59,32 +71,57 @@ index d9ee91d5..a4ddca57 100644
 +      { name: "Chart.yaml", mime: "text/plain", path: "helm/Chart.yaml", selection },
 +    ])
 +  })
++
+   test("attaches mentions to inline media and path attachments with serialized offsets", () => {
+     const prompt: Prompt = [
+       { type: "session", id: Session.ID.make("ses_0123456789abcdefghijklmnop"), content: "@Auth", start: 0, end: 5 },
+@@ -430,6 +455,6 @@ describe("buildPromptRequest", () => {
+         mentions: [{ start: 43 + shift, end: 54 + shift, text: "@clip-2.mp4" }],
+       },
+     ])
+-    expect(result.text).toContain("Attached file (@clip-2.mp4): `/tmp/clip.mp4`")
++    expect(result.text).toContain("Attached file: `/tmp/clip.mp4`")
+   })
  })
 diff --git a/packages/app/src/composer/request.ts b/packages/app/src/composer/request.ts
-index a4ec4761..8bbc09fb 100644
+index 4be7bb2e..20a2d670 100644
 --- a/packages/app/src/composer/request.ts
 +++ b/packages/app/src/composer/request.ts
-@@ -89,6 +89,32 @@ const isSkillAttachment = (part: Prompt[number]): part is SkillPart => part.type
+@@ -51,13 +51,18 @@ type BuildPromptRequestInput = {
+ }
  
- const isPathAttachment = (part: Prompt[number]): part is PathAttachmentPart => part.type === "path"
+ const absolute = (directory: string, path: string) => {
++  // A path the composer once joined to this directory twice (a draft stored by an older build) still names an
++  // absolute file: drop the repeated prefix, or the server reads a file that does not exist.
++  const root = directory.replace(/[\\/]+$/, "")
++  if (root && path.startsWith(`${root}//`)) path = path.slice(root.length + 1)
++
+   if (path.startsWith("/")) return path
  
-+const pathReferences = (prompt: Prompt) =>
-+  prompt.filter(isPathAttachment).map((part) => ({ name: part.filename, mime: part.mime, path: part.path }))
+   if (/^[A-Za-z]:[\\/]/.test(path) || /^[A-Za-z]:$/.test(path)) return path
+ 
+   if (path.startsWith("\\\\") || path.startsWith("//")) return path
+ 
+-  return `${directory.replace(/[\\/]+$/, "")}/${path}`
++  return `${root}/${path}`
+ }
+ 
+ const fileQuery = (selection: FileSelection | undefined) =>
+@@ -86,6 +91,26 @@ const isAgentAttachment = (part: Prompt[number]): part is AgentPart => part.type
+ 
+ const isSkillAttachment = (part: Prompt[number]): part is SkillPart => part.type === "skill"
+ 
++const pathReferences = (prompt: Prompt) => pathAttachmentReferences(prompt, new Map())
 +
 +// A commented file already shows as its comment, which names the file and lines.
 +const fileReferences = (context: readonly ContextItem[]) =>
-+  context.flatMap((item) =>
-+    item.type === "file" && !item.comment?.trim()
-+      ? [
-+          {
-+            name: item.name ?? getFilename(item.path),
-+            mime: "text/plain",
-+            path: item.path,
-+            selection: item.selection && { ...item.selection },
-+          },
-+        ]
-+      : [],
-+  )
++  context.flatMap((item) => {
++    if (item.type !== "file" || item.comment?.trim()) return []
++
++    const reference = { name: item.name ?? getFilename(item.path), mime: "text/plain", path: item.path }
++
++    return [item.selection ? { ...reference, selection: { ...item.selection } } : reference]
++  })
 +
 +/**
 + * What the message keeps showing after the composer clears: the files it was sent with, as path references. A file the
@@ -97,21 +134,19 @@ index a4ec4761..8bbc09fb 100644
  /** The sent form of a note: optional display fields, link and live subject travel only when present. */
  export function noteComment(item: NoteContextItem, comment: string) {
    const note: NoteComment = {
-@@ -212,10 +238,9 @@ export function buildPromptRequest(input: BuildPromptRequestInput): PromptReques
-     name: attachment.sourcePath ?? attachment.filename,
-   }))
+@@ -219,8 +244,9 @@ export function buildPromptRequest(input: BuildPromptRequestInput): PromptReques
+     return mentions.map((mention) => ({ ...base, mention }))
+   })
  
 -  // Like comments, path references reach the model as text and the message UI through metadata.
--  const attachments = input.prompt
--    .filter(isPathAttachment)
--    .map((part) => ({ name: part.filename, mime: part.mime, path: part.path }))
+-  const attachments = pathAttachmentReferences(input.prompt, attachmentMentions)
 +  // Like comments, path references reach the model as text and the message UI through metadata. Files attached
 +  // through the composer reach the model as attachments, so only mentions are spelled out in the text.
-+  const attachments = attachmentReferences(input)
++  const attachments = [...pathAttachmentReferences(input.prompt, attachmentMentions), ...fileReferences(input.context)]
  
    return {
      // Quotes lead, like an email reply, and the rest follows the user's own text.
-@@ -223,7 +248,7 @@ export function buildPromptRequest(input: BuildPromptRequestInput): PromptReques
+@@ -228,7 +254,7 @@ export function buildPromptRequest(input: BuildPromptRequestInput): PromptReques
        ...comments.flatMap((comment) => (comment.type === "quote" ? [formatQuoteComment(comment)] : [])),
        [
          ...(text.trim() ? [text] : []),
@@ -121,10 +156,18 @@ index a4ec4761..8bbc09fb 100644
            if (comment.type === "note") return [formatNoteComment(comment)]
  
 diff --git a/packages/app/src/composer/submit.ts b/packages/app/src/composer/submit.ts
-index 5fb6b49e..31a87edd 100644
+index 73fbae8d..adacc4fa 100644
 --- a/packages/app/src/composer/submit.ts
 +++ b/packages/app/src/composer/submit.ts
-@@ -12,7 +12,7 @@ import type {
+@@ -9,7 +9,6 @@ import {
+   clonePrompt,
+   collectAttachmentMentions,
+   isAttachment,
+-  pathAttachmentReferences,
+   promptLength,
+   serializePrompt,
+ } from "./prompt-parts"
+@@ -20,7 +19,7 @@ import type {
    ComposerSession,
    ComposerSubmissionHandle,
  } from "./adapter"
@@ -133,19 +176,17 @@ index 5fb6b49e..31a87edd 100644
  import { getDirectory, getFilename } from "@opencode/util/path"
  import { setCursorPosition } from "./editor/dom"
  import { blobDataUrl, resolveBlobUrl } from "@/runtime/persistence/drafts"
-@@ -613,9 +613,7 @@ function handoffMessage(
-     })),
+@@ -631,7 +630,7 @@ function handoffMessage(
+     }),
      metadata: {
        displayText: text,
--      attachments: value.prompt.flatMap((part) =>
--        part.type === "path" ? [{ name: part.filename, mime: part.mime, path: part.path }] : [],
--      ),
+-      attachments: pathAttachmentReferences(value.prompt, attachmentMentions),
 +      attachments: attachmentReferences(value),
        comments: value.context.flatMap((item): PromptComment[] => {
          if (item.type === "quote") return [quoteComment(item)]
  
 diff --git a/packages/app/src/new-session/screen.tsx b/packages/app/src/new-session/screen.tsx
-index 9e505420..bd4d042b 100644
+index b6bf5879..9ed3cd40 100644
 --- a/packages/app/src/new-session/screen.tsx
 +++ b/packages/app/src/new-session/screen.tsx
 @@ -3,9 +3,11 @@ import { useNewSessionLocationDialog } from "@/new-session/location/dialog"
@@ -174,7 +215,7 @@ index 9e505420..bd4d042b 100644
    const project = createPromptProjectController({ controls: composer.project })
    const location = useNewSessionLocationDialog({ project, workspace, onDone: model.restoreFocus })
  
-@@ -100,7 +108,13 @@ export default function NewSessionPage(props: { draftId: string }) {
+@@ -113,7 +121,13 @@ export default function NewSessionPage(props: { draftId: string }) {
      <div class="relative size-full overflow-hidden flex flex-col">
        {suspendUntilPromptReady()}
        <div class="flex-1 min-h-0 flex flex-col gap-2 px-[var(--shell-inline-inset,8px)] pb-[var(--shell-bottom-inset,8px)] pt-[var(--shell-top-inset,8px)]">
@@ -230,7 +271,7 @@ index 11418fc2..a7c48245 100644
                    <Composer model={props.composer} />
                  </div>
 diff --git a/packages/app/src/runtime/platform/platform.tsx b/packages/app/src/runtime/platform/platform.tsx
-index c8f9e6f6..9ed73643 100644
+index ae694d0d..2922c039 100644
 --- a/packages/app/src/runtime/platform/platform.tsx
 +++ b/packages/app/src/runtime/platform/platform.tsx
 @@ -39,6 +39,12 @@ type PlatformBase = {
@@ -839,7 +880,7 @@ index 00000000..a1c24516
 +  }
 +}
 diff --git a/packages/app/src/runtime/server/runtime.tsx b/packages/app/src/runtime/server/runtime.tsx
-index 832a6773..f0829b4b 100644
+index 589303e5..0c17a06f 100644
 --- a/packages/app/src/runtime/server/runtime.tsx
 +++ b/packages/app/src/runtime/server/runtime.tsx
 @@ -42,6 +42,7 @@ import { useLanguage } from "@/runtime/i18n/language"
@@ -850,15 +891,15 @@ index 832a6773..f0829b4b 100644
  import { timelinePreset } from "@opencode/session-ui/timeline/detail"
  import type { SessionInfo } from "@opencode/client/promise"
  import { projectForSession } from "@/shell/layout/helpers"
-@@ -206,6 +207,7 @@ function createServerController(
+@@ -205,6 +206,7 @@ function createServerController(
+   sessionPreferences: ReturnType<typeof createSessionPreferences>,
  ) {
    const language = useLanguage()
-   const settings = useSettings()
 +  const platform = usePlatform()
+   const settings = useSettings()
    const tabs = useTabs()
-   const currentRoute = useCurrentRoute()
-   const connKey = ServerConnection.key(conn)
-@@ -219,7 +221,9 @@ function createServerController(
+   const servers = useServers()
+@@ -220,7 +222,9 @@ function createServerController(
        listen: (handler) => sdk.event.listen((event) => handler({ name: event.type, details: event })),
      },
      connection: sdk.connection,
@@ -869,7 +910,7 @@ index 832a6773..f0829b4b 100644
      // The timeline shows tool output as text only, so screenshots in tool results never need their bytes here.
      omitToolFileData: true,
      onError(error) {
-@@ -349,6 +353,17 @@ function createServerController(
+@@ -351,6 +355,17 @@ function createServerController(
        })
    }
  
@@ -888,18 +929,18 @@ index 832a6773..f0829b4b 100644
      data,
      sdk,
 diff --git a/packages/app/src/session/composer/region.tsx b/packages/app/src/session/composer/region.tsx
-index 9d8471e3..6a5bc98b 100644
+index 24042be9..2eb99aeb 100644
 --- a/packages/app/src/session/composer/region.tsx
 +++ b/packages/app/src/session/composer/region.tsx
-@@ -42,6 +42,7 @@ import { SessionGoLimitTray } from "./go-limit-tray"
- import { SessionFreeLimitPanel, useFreeLimit } from "./free-limit-panel"
- import { reuseActivityItems, SessionActivityChips, type SessionActivityItem } from "./activity-chips"
+@@ -47,6 +47,7 @@ import {
+   type SessionActivityModel,
+ } from "./activity-chips"
  import { SessionComposerLane, useComposerLaneAlignment } from "./composer-lane"
 +import { PluginSlot } from "@/runtime/plugin/render"
  import { SessionTodoPill } from "./todo-pill"
  import { sessionTodos, todoFinished } from "./todos"
  import { useOpenSessionRoute } from "../session-identity-header"
-@@ -637,6 +638,25 @@ export function ActiveSessionComposerRegion(props: {
+@@ -671,6 +672,25 @@ export function ActiveSessionComposerRegion(props: {
              <Show when={todosVisible()}>
                <SessionTodoPill todos={todos()} />
              </Show>
@@ -940,7 +981,7 @@ index fa9b866d..a2177475 100644
  import { SessionErrorFallback } from "./route-error"
  import { createSessionScreenLayout } from "./screen-layout"
 diff --git a/packages/gui-plugins/AGENTS.md b/packages/gui-plugins/AGENTS.md
-index ebe85dcc..a68aad19 100644
+index 37ae91ad..fd336d30 100644
 --- a/packages/gui-plugins/AGENTS.md
 +++ b/packages/gui-plugins/AGENTS.md
 @@ -41,7 +41,7 @@ An instance lives from `setup` until it is disabled, reloaded, removed, or its w
@@ -953,7 +994,7 @@ index ebe85dcc..a68aad19 100644
  
  ## Failure is part of the contract
 diff --git a/packages/gui-plugins/README.md b/packages/gui-plugins/README.md
-index 8af04783..5531edd3 100644
+index d04c8281..99427325 100644
 --- a/packages/gui-plugins/README.md
 +++ b/packages/gui-plugins/README.md
 @@ -138,7 +138,7 @@ flowchart LR
@@ -1063,7 +1104,7 @@ index 322a79f2..e0b921ab 100644
  
  /** Content for one of the host's slots, typed by `at`. */
 diff --git a/packages/session-ui/src/actions.ts b/packages/session-ui/src/actions.ts
-index 08ce7de0..914c571f 100644
+index 162ce0bc..b8814ca6 100644
 --- a/packages/session-ui/src/actions.ts
 +++ b/packages/session-ui/src/actions.ts
 @@ -32,6 +32,8 @@ export type SessionUserAttachmentReference = {
@@ -1072,14 +1113,14 @@ index 08ce7de0..914c571f 100644
    path: string
 +  /** The lines the user shared, when only part of the file was attached. */
 +  selection?: { startLine: number; endLine: number }
+   mentions?: ReadonlyArray<{ start: number; end: number; text: string }>
  }
  
- export type SessionUserActions = {
 diff --git a/packages/session-ui/src/message/message-content.tsx b/packages/session-ui/src/message/message-content.tsx
-index 1d7a41a6..0ceaed63 100644
+index b0fcf2c4..d59063b7 100644
 --- a/packages/session-ui/src/message/message-content.tsx
 +++ b/packages/session-ui/src/message/message-content.tsx
-@@ -477,7 +477,7 @@ export function CurrentUserMessageDisplay(props: {
+@@ -516,7 +516,7 @@ export function CurrentUserMessageDisplay(props: {
        <div data-slot="user-message-attachments">
          <For each={references()}>
            {(file) => (
@@ -1088,7 +1129,7 @@ index 1d7a41a6..0ceaed63 100644
                {typeLabel(file.name, file.mime, i18n.t("ui.common.file"))}
              </AttachmentCard>
            )}
-@@ -730,6 +730,15 @@ function UserMessageFold(props: {
+@@ -765,6 +765,15 @@ function UserMessageFold(props: {
    )
  }
  

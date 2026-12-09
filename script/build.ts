@@ -8,7 +8,7 @@ import { join } from "node:path"
  */
 const REPO = "anomalyco/opencode"
 // Renovate bumps this line: the tag is what it tracks, the commit is what the build downloads.
-const REF = "4e517ca4987fd57daffef1b47dd16c31c165b114" // v2.4.3
+const REF = "e6b216fd824d02493c7696e0dd012ddead3e6135" // v2.5.0
 
 const root = join(import.meta.dir, "..")
 const build = join(root, ".build")
