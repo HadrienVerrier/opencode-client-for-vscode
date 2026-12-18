@@ -6,9 +6,10 @@ at the right line, and chats run in your workspace.
 
 Not affiliated with OpenCode or with Microsoft.
 
-> This repository holds **only the extension**. The GUI it embeds is OpenCode's own: the build fetches
-> upstream [`anomalyco/opencode`](https://github.com/anomalyco/opencode) at one pinned commit, applies
-> the changes in [`patches/`](patches), then builds `packages/vscode` inside it. See [Building](#building).
+> This repository holds **only the extension**. The GUI it embeds is OpenCode's own Rune web app: the
+> build fetches upstream [`anomalyco/opencode`](https://github.com/anomalyco/opencode) at one pinned
+> commit, adds the extension's GUI plugin to its built-in plugins, builds the web GUI, then packages
+> `packages/vscode` around it. Upstream code is not patched. See [Building](#building).
 
 ## Install
 
@@ -28,27 +29,33 @@ troubleshooting.
 
 ## Building
 
-Requires [Bun](https://bun.sh) 1.4.4 and Node 20+.
+Requires [Bun](https://bun.sh) 1.4.4, Node 20+, and either Docker or the Rust toolchain below.
 
 ```sh
 bun script/build.ts
 ```
 
-The script downloads the pinned upstream commit, applies `patches/opencode-gui.patch`, copies
-`packages/vscode` into it, installs the monorepo, builds the webview and the extension host, and leaves
-`opencode-client-for-vs-code-<version>.vsix` at the repository root. Everything happens under `.build/`; nothing
-outside it is modified.
+The script downloads the pinned upstream commit, copies `packages/vscode/rune-plugin` into
+`packages/desktop/plugins/vscode`, builds the Rune web GUI with upstream's `scripts/web.ps1`, copies
+`packages/vscode` into the tree, installs the monorepo, builds the extension host, and leaves
+`opencode-client-for-vs-code-<version>.vsix` at the repository root. Everything happens under `.build/`;
+nothing outside it is modified.
 
-To move to a newer OpenCode, bump `REF` in `script/build.ts` and regenerate the patch from your
-development checkout (`git diff <upstream>..HEAD -- packages/app packages/gui-plugins packages/plugin`).
+The Rune web GUI is Rust compiled to Wasm, and Rune compiles its plugins into that Wasm: any change to the
+plugin rebuilds it. The build runs natively when `cargo` and `pwsh` are on `PATH` (the Rust channel upstream's
+`rust-toolchain.toml` pins, the `wasm32-unknown-unknown` target, and the `wasm-bindgen-cli` version its
+`Cargo.lock` pins). Otherwise it runs in Docker with `script/rune-web.Dockerfile`. A cold build takes about
+20 minutes; cargo's target directory stays in `.build/cargo-target`, so later builds are incremental.
+`RUNE_WEB_DIR=<dir>` packages a web build made earlier instead.
 
 ## Layout
 
 | Path                        | What it is                                                    |
 | --------------------------- | ------------------------------------------------------------- |
-| `packages/vscode`           | The extension: extension host, webview bridge, tests, README   |
-| `patches/opencode-gui.patch`| The GUI changes the extension needs, applied to upstream        |
-| `script/build.ts`           | Fetches upstream, applies the patch, builds the VSIX            |
+| `packages/vscode`           | The extension: extension host, asset server and bridge, tests  |
+| `packages/vscode/rune-plugin` | The GUI plugin, built into the Rune web GUI as `vscode`      |
+| `script/build.ts`           | Fetches upstream, builds the web GUI with the plugin, the VSIX  |
+| `script/rune-web.Dockerfile`| The Rust/Wasm toolchain, for machines without one              |
 | `renovate.json`             | Keeps the OpenCode pin and the actions up to date               |
 | `.github/workflows`         | Typecheck, tests, build, Marketplace publish on a tag           |
 
@@ -58,13 +65,9 @@ The GUI is pinned to one upstream release in `script/build.ts` (`const REF = "â€
 opens a pull request when a new `vX.Y.Z` tag appears; the GitHub Actions versions are updated the same
 way.
 
-A bump is not a dependency bump: it changes the GUI code the extension embeds. Build the VSIX from the
-branch and try it. If `patches/opencode-gui.patch` no longer applies, regenerate it from the
-development checkout:
-
-```sh
-git diff <new-ref>..HEAD -- packages/app packages/gui-plugins packages/plugin > patches/opencode-gui.patch
-```
+A bump is not a dependency bump: it changes the GUI the extension embeds. Build the VSIX from the
+branch and try it. The plugin targets the contract in upstream's
+`packages/desktop/crates/opencode-plugin-spec` (`docs/api.md`): check what changed there.
 
 ## Releasing
 

@@ -1,18 +1,3 @@
-/** What the extension hands the GUI. */
-export type HostConfig = {
-  serverUrl?: string
-  password?: string
-  /** VS Code colour theme, so a GUI set to `system` matches the editor rather than the OS. */
-  theme?: HostTheme
-  /** The editor's workspace folders, so a file link opens only when the editor can find the file. */
-  workspaceFolders?: string[]
-  /**
-   * Where a chat runs: the folder, the common ancestor of several folders, or the active file's folder. Absent when
-   * the window knows nothing better than the server's own location, which then stays the GUI's default.
-   */
-  workspaceDirectory?: string
-}
-
 export type HostTheme = "light" | "dark"
 
 /** What the setup form shows: current server, whether a password is stored, and why it failed. */
@@ -26,16 +11,10 @@ export type SetupState = {
   localServer?: string
 }
 
-/** Messages the page or the GUI sends to the extension. */
+/** Messages the webview page sends to the extension. */
 export type HostMessage =
   | { type: "opencode/ready" }
-  | { type: "opencode/openExternal"; url: string }
-  | { type: "opencode/notify"; title: string; description?: string }
-  | { type: "opencode/openFile"; root: string; path: string; selection?: { start: number; end: number } }
   | { type: "opencode/saveServer"; serverUrl: string; password?: string }
-  /** The GUI signed in to a server itself: its password, so the extension checks the same server. */
-  | { type: "opencode/credential"; serverUrl: string; password: string }
-  | { type: "opencode/pickFiles" }
   | { type: "opencode/install" }
   | { type: "opencode/retry" }
 
@@ -47,13 +26,35 @@ export type ContextAttachment = {
   startLine?: number
   /** 1-based last line. Defaults to `startLine`. */
   endLine?: number
+  /** The lines' text, which the chat hands the model: the server may not see this machine's files. */
+  text?: string
 }
 
-/** Messages the extension sends to the page, which relays config and theme to the GUI. */
-export type PageMessage =
-  | { type: "opencode/config"; config: HostConfig }
-  | { type: "opencode/theme"; theme: HostTheme }
-  | ({ type: "opencode/setup" } & SetupState)
-  | { type: "opencode/context"; attachments: ContextAttachment[]; auto?: boolean }
-  | { type: "opencode/editors"; paths: string[]; active?: string }
-  | { type: "opencode/newSession" }
+/** Messages the extension sends to the webview page. */
+export type PageMessage = { type: "opencode/setup" } & SetupState
+
+/** What the GUI's VS Code plugin reads from the bridge (`rune-plugin/init.js` handles each). */
+export type BridgeEvent =
+  /** The editor's workspace: the folders links may open in, and where a new chat runs. */
+  | { type: "state"; folders: string[]; directory?: string }
+  | { type: "editors"; paths: string[]; active?: string }
+  | { type: "attach"; attachments: ContextAttachment[]; auto?: boolean }
+  | { type: "newSession"; directory?: string }
+  | { type: "theme"; theme: HostTheme }
+
+/** What the plugin posts to `/__vscode/notify`: a session that finished, failed or waits for the user. */
+export type NotifyRequest = {
+  kind: "done" | "error" | "permission" | "question"
+  sessionId: string
+  title?: string
+}
+
+/** What the plugin posts to `/__vscode/open`: a file link the user clicked in the chat. */
+export type OpenRequest = {
+  path: string
+  /** The session's directory on the server, which a relative path is under. */
+  root?: string
+  /** The workspace-relative folder the link was written in. */
+  base?: string
+  selection?: { start: number; end: number }
+}

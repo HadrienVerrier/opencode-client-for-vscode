@@ -40,25 +40,6 @@ export function openCandidates(
 }
 
 /**
- * Links the VS Code extension opens, rather than the GUI's own file panel: a path, never a URL or a
- * custom protocol, and an absolute one only when the editor has that folder open.
- */
-export function isEditorLink(href: string, folders: readonly string[]) {
-  const path = href.trim()
-  if (!path) return false
-  // `https:`, `file:` and `skill://` stay with the file plugin, which resolves them itself.
-  if (/^[a-z][a-z0-9+.-]+:/i.test(path)) return false
-  if (!/[\\/]/.test(path) && !/\.[a-z0-9]{1,8}(?=$|[:#?])/i.test(path)) return false
-  const absolute = path.startsWith("/") || /^[a-z]:[\\/]/i.test(path)
-  return !absolute || folders.some((folder) => relativeTo(path, folder) !== undefined)
-}
-
-/** Whether a path is a folder or sits inside it, on either separator; Windows drives compare case-insensitively. */
-export function insideFolder(path: string, folder: string) {
-  return relativeTo(path, folder) !== undefined
-}
-
-/**
  * Glob for the editor's index when no exact path matched: a link written from a subdirectory names
  * only the tail of the file (`config/application.php` for `core/config/application.php`), the same
  * suffix match the GUI's file panel does. Glob metacharacters in the path are escaped.

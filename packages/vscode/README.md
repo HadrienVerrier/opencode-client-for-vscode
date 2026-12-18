@@ -4,7 +4,7 @@
 > it is not published, endorsed, or supported by the OpenCode team. It exists because OpenCode is a
 > great way to work with a coding agent, and many people already spend their day in VS Code.
 >
-> The extension is deliberately a thin shell around the real `@opencode/app` interface, so it can be
+> The extension is deliberately a thin shell around OpenCode's own Rune web interface, so it can be
 > adopted upstream without a rewrite. If the OpenCode maintainers want to publish an official VS Code
 > extension, take this one over, or move it into the OpenCode repository, that would be very welcome.
 
@@ -16,8 +16,11 @@ editor as the place where you read and write the code.
 
 - The full OpenCode GUI in the activity bar, or in an editor tab beside your code.
 - Editor context without copy-paste: the current selection becomes an attachment, and files open in
-  editor tabs are offered as one-click chips above the prompt.
-- File links in a message (`src/foo.ts:12`, `../plan.md#L3-L9`) open in VS Code at the right line.
+  editor tabs are offered in a pill above the prompt.
+- File links in a message (`src/foo.ts:12`, `../plan.md#L3-L9`) open in VS Code at the right line, and
+  web links in your browser.
+- A notification when a session finishes, fails, or waits for your permission or answer while the chat
+  is out of sight.
 - Workspace-aware sessions: one folder runs in that folder, several folders run in their common
   ancestor, and the project is named after your workspace.
 - The server password lives in VS Code Secret Storage, never in settings.
@@ -44,15 +47,15 @@ editor as the place where you read and write the code.
   installer from the OpenCode site in a terminal (`curl -fsSL https://opencode.ai/v2/install | bash`,
   or `npm install -g @opencode/cli` on Windows) and checks again when that terminal closes.
 
-The GUI is built from the `@opencode/app` version in this repository. On activation the extension
-compares the server's `/api/info` with that version. A newer minor server is normal and only noted
+The GUI is OpenCode's Rune web app, built from the OpenCode release this extension pins. On activation the
+extension compares the server's `/api/info` with that version. A newer minor server is normal and only noted
 in the output log; a different major version means the protocol moved, and the extension asks you to
 update it.
 
 ## Getting started
 
 1. Install the extension from the marketplace, or from a VSIX:
-   `code --install-extension opencode-client-for-vs-code-0.2.5.vsix`.
+   `code --install-extension opencode-client-for-vs-code-0.3.0.vsix`.
 2. Click the OpenCode icon in the activity bar, or run `OpenCode: Open`.
 3. With no `opencode.serverUrl` set, the extension starts a local server and connects to it. No setup
    is needed when the `opencode` CLI is already on the machine.
@@ -115,10 +118,13 @@ is reported once, not on every focus.
 Attaching the selection needs no gesture: selecting code in a file editor hands it to the routed chat
 after 400 ms of quiet, the way Copilot adds the current selection as implicit context. A drag counts as
 one selection, the chat is never revealed (the editor keeps focus), and the same lines attach once.
+The selection is a card naming the file and its lines, and the model reads the lines' text with it.
 
-The composer lane shows one greyed chip per file open in the editor, the active one first and brighter.
-Clicking a chip attaches that whole file to the prompt and the chip goes away. A file already attached
-as a card above the prompt is no longer offered, and removing the card offers it again.
+Pills above the composer offer the files open in the editor, the one the caret is in first. A click adds
+that whole file to the prompt as an `@file` mention, as typing `@` would, and a file the prompt already
+mentions is no longer offered. Past three files, a `+N` pill lists the rest in a menu.
+
+The GUI follows VS Code's light or dark theme until you pick a scheme in its own settings.
 
 ## Workspaces and projects
 
@@ -145,22 +151,30 @@ Adding or removing a folder reloads the GUI, because the directory it runs in mo
 
 ## How it works
 
-- `dist/host` is the real `@opencode/app` GUI built from source, served on `127.0.0.1:<port>`.
-- The webview is a thin page that hosts the GUI in an iframe and relays messages.
+- `dist/host` is OpenCode's Rune web GUI built from source, with this extension's plugin built in.
+- The extension serves it on `127.0.0.1:<port>`, under `/sidebar/` and `/panel/`, and forwards every
+  other path under them (HTTP and WebSocket) to the OpenCode server.
+- The webview is a thin page that hosts the GUI in an iframe and shows the server form.
 - The extension only connects to a server; when `opencode.serverUrl` is empty it starts one itself:
   `opencode serve --stdio --port 0` in the window's folder, with a random password for that process.
   The server exits when its stdin closes, so closing the window or deactivating the extension leaves
   no stray process.
 
-The GUI needs a real HTTP origin. The server's CORS allows `http://127.0.0.1:*` but not
-`vscode-webview://`, so the asset server exists. This is a `ui` extension, so the extension and the
+The GUI runs on that loopback origin, not `vscode-webview://`, and the API is same-origin with it, so the
+server needs no CORS entry. The server password reaches the GUI once, in the iframe's address, which the
+GUI strips before anything else runs. This is a `ui` extension, so the extension and the
 webview run on the same machine: URLs are used as-is and are never rewritten through
 `vscode.env.asExternalUri`, which in Remote-SSH would tunnel them to the remote host where no asset
 server runs.
 
-A path the agent writes in a message opens in VS Code at that line range through a GUI plugin this
-build adds beside the app's built-ins. The plugin is aliased over `@opencode/gui-plugins/renderer` in
-`vite.config.ts`, so `packages/app` and `packages/gui-plugins` stay untouched. The path is mapped into
+The GUI plugin (`rune-plugin`, built in as `vscode`) cannot reach the webview: Rune plugins have no DOM.
+It talks to the extension over HTTP instead, on the GUI's own origin: it long-polls
+`/<surface>/__vscode/poll` for what the editor shares (open files, selections, new chats, the theme) and
+posts back the file links the user clicks (`open`), web links (`external`), and the sessions that finish or
+wait for the user (`notify`). The asset server answers those only to
+same-origin requests on its exact `127.0.0.1:<port>` host.
+
+A path the agent writes in a message opens in VS Code at that line range through that plugin. The path is mapped into
 the editor's workspace folders (including a session that sits in a subdirectory), then, when nothing
 matches, looked up by suffix in the editor's own index, so a link written from a subdirectory
 (`config/application.php` for `core/config/application.php`) still opens. A URL, a `file://` link and
@@ -181,7 +195,7 @@ fast-moving project rather than a vetted one.
 Open `Output: OpenCode` (`View > Output`, then choose "OpenCode"). It logs the port the GUI is served
 on, the result of every server check, and the project it named.
 
-- **The view is blank.** The GUI is not built. Run `bun run build:host` in `packages/vscode`.
+- **The view is blank.** The GUI is not built. Run `bun script/build.ts` at the repository root.
 - **`OpenCode: install`.** No OpenCode 2 CLI was found on `PATH` or in `~/.opencode/bin`. Click the
   status bar, then **Install**, or run `OpenCode: Install OpenCode 2`. The installer opens in a
   terminal; the extension checks again when that terminal closes. A 1.x binary is reported the same
@@ -196,16 +210,18 @@ on, the result of every server check, and the project it named.
 ## Building from source
 
 ```sh
-cd packages/vscode
-bun run build          # GUI (vite) + extension (esbuild)
-bun run typecheck      # extension and host sources
-bun test test
-bun run package        # opencode-client-for-vs-code-0.2.5.vsix
-code --install-extension opencode-client-for-vs-code-0.2.5.vsix
+bun script/build.ts    # at the repository root: Rune web GUI with the plugin, extension, VSIX
+code --install-extension opencode-client-for-vs-code-0.3.0.vsix
 ```
 
-To iterate instead, open `packages/vscode` in VS Code, press F5, then run `OpenCode: Configure Server`
-from the palette.
+The extension alone builds and tests inside the tree the script leaves in `.build/work`:
+
+```sh
+cd .build/work/packages/vscode
+bun run build          # extension (esbuild); the GUI is already in dist/host
+bun run typecheck
+bun test test
+```
 
 ## Privacy
 

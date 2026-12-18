@@ -3,10 +3,11 @@
 node_modules
 src
 test
+rune-plugin
 tsconfig*.json
-vite.config.ts
 esbuild.mjs
-index.html
 bun.lock
 # Source maps: the webview loads none, and the extension's own is for a debugger VS Code does not attach.
 **/*.map
+# Type declarations wasm-bindgen emits next to the GUI: nothing reads them at runtime.
+**/*.d.ts

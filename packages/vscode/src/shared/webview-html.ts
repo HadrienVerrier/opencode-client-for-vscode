@@ -1,13 +1,13 @@
 import { randomBytes } from "node:crypto"
 
 /**
- * Page the extension owns: full-bleed iframe GUI, a server form for the first run, and a relay that
- * forwards messages between the webview API and the iframe. The GUI must run on a loopback origin,
- * not `vscode-webview://`, because the OpenCode server only allows `http://127.0.0.1:*` origins.
+ * Page the extension owns: the full-bleed iframe GUI and a server form for the first run. The GUI runs on
+ * the extension's loopback origin, not `vscode-webview://`: that origin also proxies the OpenCode API and
+ * carries the plugin bridge, so the GUI talks to the extension without this page relaying anything.
  */
 export function webviewHtml(frameUrl: string, surface: "sidebar" | "panel") {
   const nonce = randomBytes(16).toString("base64")
-  // Painted behind the iframe until the GUI has its theme, so the webview never flashes the browser's white.
+  // Painted behind the iframe until the GUI loads, so the webview never flashes the browser's white.
   const backdrop = surface === "sidebar" ? "--vscode-sideBar-background" : "--vscode-editor-background"
 
   return `<!doctype html>
@@ -16,7 +16,7 @@ export function webviewHtml(frameUrl: string, surface: "sidebar" | "panel") {
 <meta charset="utf-8" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src http: https:; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src data:;" />
 <style>
-html, body { height: 100%; margin: 0; padding: 0; overflow: hidden; background: transparent; color: var(--vscode-foreground); font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); }
+html, body { height: 100%; margin: 0; padding: 0; overflow: hidden; background: var(${backdrop}, var(--vscode-editor-background)); color: var(--vscode-foreground); font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); }
 iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent; opacity: 0; }
 #setup { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; overflow: auto; background: var(--vscode-editor-background, #1e1e1e); }
 #setup[hidden] { display: none; }
@@ -82,22 +82,8 @@ const installMessage = document.getElementById("install-message");
 const installCommand = document.getElementById("install-command");
 const installButton = document.getElementById("install-button");
 const local = document.getElementById("local");
-// The GUI cannot paint before its theme arrives, so it gets the editor background through the URL.
-const source = new URL(${jsString(frameUrl)});
-const computed = getComputedStyle(document.body);
-const background =
-  computed.getPropertyValue("${backdrop}").trim() || computed.getPropertyValue("--vscode-editor-background").trim();
-if (background) source.searchParams.set("background", background);
-frame.src = source.href;
-const target = source.origin;
-let ready = false;
-let attempts = 0;
-// Chat requests made while the GUI boots: it ignores messages posted before its ready handshake.
-const queued = [];
-
-function post(data) {
-if (frame.contentWindow) frame.contentWindow.postMessage(data, target);
-}
+frame.addEventListener("load", () => (frame.style.opacity = "1"));
+frame.src = ${jsString(frameUrl)};
 
 function show(state) {
 setup.hidden = false;
@@ -134,25 +120,11 @@ vscode.postMessage({ type: "opencode/saveServer", serverUrl: url.value.trim(), p
 document.getElementById("later").addEventListener("click", () => (setup.hidden = true));
 
 window.addEventListener("message", (event) => {
-data = event.data;
-if (!data) return;
-if (event.source === frame.contentWindow) {
-if (data.type === "opencode/ready") { ready = true; frame.style.opacity = "1"; while (queued.length) post(queued.shift()); }
-vscode.postMessage(data);
-return;
-}
-if (data.type === "opencode/config") { if (data.config && data.config.serverUrl) setup.hidden = true; post(data); return; }
-if (data.type === "opencode/theme") { post(data); return; }
-if (data.type === "opencode/context" || data.type === "opencode/editors" || data.type === "opencode/newSession") { if (ready) post(data); else queued.push(data); return; }
-if (data.type === "opencode/setup") show(data);
+const data = event.data;
+if (data && data.type === "opencode/setup") show(data);
 });
 
-// VS Code restores the page before the extension listens on the asset port, so the first request can
-// time out and leave an empty frame: retry until the GUI answers.
-setInterval(() => {
-if (ready || attempts++ > 4) return;
-frame.src = frame.src;
-}, 2000);
+vscode.postMessage({ type: "opencode/ready" });
 </script>
 </body>
 </html>`

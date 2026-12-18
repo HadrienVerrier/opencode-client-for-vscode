@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.0
+
+- The GUI embedded is OpenCode 2.6.4's Rune web app, which replaces the SolidJS GUI upstream removed in 2.6.
+  It draws with WebGPU when the webview offers it, and on the CPU otherwise.
+- The extension's GUI integration is a built-in Rune plugin: file links open in VS Code, a pill above the
+  composer offers the editor's open files, and selections, attached files and new chats reach the GUI through
+  a loopback bridge instead of window messages.
+- The extension's loopback server now forwards the OpenCode API (HTTP and WebSocket), so the GUI and the server
+  are same-origin and remote servers need no CORS entry.
+- The GUI follows VS Code's light or dark theme, until a scheme is picked in its own settings.
+- An attached selection is a card naming the file and its lines, and the model reads their text; a whole file
+  is an `@file` mention.
+- Web links open in the browser through VS Code, and a session that finishes, fails or waits for the user
+  raises a VS Code notification while its chat is out of sight.
+- Upstream code is no longer patched; `patches/` is gone.
+
 ## 0.2.5
 
 - The GUI embedded is OpenCode 2.5.1; the status bar's version check follows it.

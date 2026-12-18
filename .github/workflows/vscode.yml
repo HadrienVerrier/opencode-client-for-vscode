@@ -32,6 +32,27 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
+      # The Rune web GUI is Rust built to Wasm: the toolchain upstream pins, and a cache that keeps cargo
+      # incremental across runs of the same OpenCode release.
+      - id: ref
+        name: Read the OpenCode release
+        run: echo "ref=$(sed -n 's/^const REF = "\([0-9a-f]*\)".*/\1/p' script/build.ts)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/wasm-bindgen*
+            .build/cargo-target
+          key: rune-web-${{ steps.ref.outputs.ref }}-${{ hashFiles('packages/vscode/rune-plugin/**') }}
+          restore-keys: |
+            rune-web-${{ steps.ref.outputs.ref }}-
+            rune-web-
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component clippy,rustfmt
+          rustup target add wasm32-unknown-unknown --toolchain 1.99.1
+
       - name: Build the VSIX
         run: bun script/build.ts
 

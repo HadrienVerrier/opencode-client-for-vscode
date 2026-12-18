@@ -1,0 +1,13 @@
+#:schema ../plugin.schema.json
+id = "vscode"
+name = "VS Code"
+version = "0.3.0"
+contract = "1.22"
+description = "Opens file and web links in VS Code, offers the editor's open files above the composer, attaches what the editor shares, and hands its notifications to the editor"
+entry = "init.js"
+capabilities = ["network"]
+
+# The scheme the plugin last set to follow VS Code's theme, so a scheme the user picks in the GUI wins.
+[[stores]]
+name = "appliedScheme"
+scope = "global"

@@ -3,7 +3,7 @@
   "name": "opencode-client-for-vs-code",
   "displayName": "OpenCode Client for VS Code (Own Server)",
   "description": "The OpenCode coding agent in a VS Code sidebar, connected to your own OpenCode server.",
-  "version": "0.2.5",
+  "version": "0.3.0",
   "publisher": "StudioVisioneo",
   "license": "MIT",
   "private": true,
@@ -189,29 +189,20 @@
     ]
   },
   "scripts": {
-    "build": "bun run build:host && bun run build:extension",
-    "build:host": "vite build",
-    "build:extension": "node esbuild.mjs",
-    "watch:host": "vite build --watch",
-    "watch:extension": "node esbuild.mjs --watch",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.host.json --noEmit",
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "typecheck:tsc": "bun run typecheck",
     "package": "bun x @vscode/vsce package --no-dependencies",
     "publish": "bun run build && bun x @vscode/vsce publish --no-dependencies",
     "test": "bun test test"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "catalog:",
     "@types/node": "catalog:",
     "@types/vscode": "^1.94.0",
     "@typescript/native": "catalog:",
     "esbuild": "0.25.3",
     "typescript": "catalog:",
-    "vite": "catalog:",
-    "vite-plugin-solid": "catalog:"
-  },
-  "dependencies": {
-    "@opencode/app": "workspace:*",
-    "solid-js": "catalog:"
+    "@types/bun": "catalog:"
   }
 }

@@ -21,8 +21,8 @@
       "matchPackageNames": ["anomalyco/opencode"],
       "labels": ["opencode"],
       "prBodyNotes": [
-        "Bumping this changes the GUI code the extension embeds: run `bun script/build.ts` and try the VSIX before merging.",
-        "`patches/opencode-gui.patch` may no longer apply; if so, regenerate it from the development checkout."
+        "Bumping this changes the Rune web GUI the extension embeds: run `bun script/build.ts` and try the VSIX before merging.",
+        "The VS Code plugin (`packages/vscode/rune-plugin`) targets the plugin contract in `packages/desktop/crates/opencode-plugin-spec`; check its changes."
       ]
     },
     {

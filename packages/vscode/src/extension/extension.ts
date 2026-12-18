@@ -1,7 +1,6 @@
 import { homedir } from "node:os"
 import {
   ColorThemeKind,
-  env,
   FileType,
   Position,
   Range,
@@ -10,20 +9,23 @@ import {
   TextEditorRevealType,
   Uri,
   commands,
+  env,
   window,
   workspace,
   StatusBarAlignment,
   type ExtensionContext,
+  type TextDocument,
   type WebviewView,
   type WebviewViewProvider,
 } from "vscode"
-import { startAssetServer, type AssetServer } from "./assets-server"
+import { startAssetServer, SURFACES, type AssetServer, type Surface } from "./assets-server"
+import { createBridge } from "./bridge"
 import { findOpenCode, installCommand, startLocalServer, type LocalServer } from "./local-server"
 import { WebviewHost, PANEL_VIEW_TYPE } from "./panel"
 import { checkServer, GUI_VERSION, normalizeServerUrl, parseServerUrl } from "./server-info"
 import { nameProject } from "./project"
 import { workspaceContext } from "../shared/workspace"
-import type { ContextAttachment, HostConfig, HostMessage, HostTheme, SetupState } from "../shared/protocol"
+import type { BridgeEvent, ContextAttachment, HostMessage, HostTheme, NotifyRequest, OpenRequest, SetupState } from "../shared/protocol"
 import { openCandidates, suffixPattern } from "../shared/open-file"
 import { selectionRange } from "../shared/selection"
 
@@ -40,6 +42,13 @@ function passwordKey(url: string) {
 
 let assets: AssetServer | undefined
 let host: WebviewHost | undefined
+let bridge: ReturnType<typeof createBridge> | undefined
+/** The server the GUI's API requests are proxied to, as `connect` last resolved it. */
+let target: ServerTarget | undefined
+/** Where this window's chats run, as `workspaceChat` last resolved it; the bridge reads it synchronously. */
+let chatDirectory: string | undefined
+/** Chat requests made before the sidebar GUI polled: its first poll receives them. */
+const pendingChat: BridgeEvent[] = []
 let selectionTimer: ReturnType<typeof setTimeout> | undefined
 /** The selection last left in place, kept for the chat surfaces that do not exist yet. */
 let lastSelection: ContextAttachment | undefined
@@ -74,9 +83,28 @@ export async function activate(context: ExtensionContext) {
   context.subscriptions.push(output)
   await migratePassword(context)
 
+  bridge = createBridge({
+    snapshot: (surface) => [
+      { type: "state", folders: workspaceFolders(), directory: chatDirectory },
+      { type: "editors", ...editorFiles() },
+      // The GUI follows the editor's theme: a light VS Code gets a light chat.
+      { type: "theme", theme: theme() },
+      ...(lastSelection ? [{ type: "attach" as const, attachments: [lastSelection], auto: true }] : []),
+      ...(surface === "sidebar" ? pendingChat.splice(0) : []),
+    ],
+    post: async (surface, name, body) => {
+      if (name === "open") return openRequest(body)
+      if (name === "external") return externalRequest(body)
+      if (name === "notify") return notifyRequest(surface, body)
+      return { error: `unknown request ${name}` }
+    },
+  })
+
   assets = await startAssetServer({
     root: context.asAbsolutePath("dist/host"),
     port: portFromState(context),
+    target: () => target,
+    bridge,
   }).catch((cause: unknown) => {
     const message = cause instanceof Error ? cause.message : String(cause)
     log(`cannot serve the GUI: ${message}`)
@@ -89,21 +117,17 @@ export async function activate(context: ExtensionContext) {
     log(`serving the GUI on ${assets.url}`)
   }
 
-  const config = async (): Promise<HostConfig> => {
-    const folders = (workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath.replaceAll("\\", "/"))
-    const directory = (await workspaceChat())?.directory
-    const server = await connect(context, directory)
-    if (!server) return { theme: theme(), workspaceFolders: folders, workspaceDirectory: directory }
-
-    return {
-      // The extension is a `ui` extension: it and the webview run on this machine, so `asExternalUri`
-      // would only wrap a reachable URL in a Remote-SSH tunnel pointing at the wrong host.
-      serverUrl: server.url,
-      password: server.password,
-      theme: theme(),
-      workspaceFolders: folders,
-      workspaceDirectory: directory,
-    }
+  /** The GUI's address for a surface: the server's password, the editor's theme and the chat folder ride the query. */
+  const frame = async (surface: Surface) => {
+    if (!assets) throw new Error("asset server is not running")
+    chatDirectory = (await workspaceChat())?.directory
+    const server = await connect(context, chatDirectory)
+    const url = new URL(`${assets.base(surface)}/`)
+    url.searchParams.set("theme", theme())
+    if (chatDirectory) url.searchParams.set("directory", chatDirectory)
+    // Rune reads it once, keeps it for this origin and strips it from the address before anything else runs.
+    if (server?.password) url.searchParams.set("password", server.password)
+    return url.href
   }
 
   const setup = async (): Promise<SetupState> => {
@@ -145,16 +169,11 @@ export async function activate(context: ExtensionContext) {
   activeFile = window.activeTextEditor?.document.uri.fsPath
 
   host = new WebviewHost({
-    frame: async () => {
-      if (!assets) throw new Error("asset server is not running")
-      return assets.url
-    },
-    config,
+    frame,
+    connected: async () => Boolean(await connect(context, (await workspaceChat())?.directory)),
     setup,
     save,
     message: (message) => receive(context, message),
-    editors: () => editorFiles().paths,
-    selection: () => lastSelection,
   })
 
   context.subscriptions.push(
@@ -173,7 +192,7 @@ export async function activate(context: ExtensionContext) {
     commands.registerCommand("opencode.addSelection", () => addSelection()),
     commands.registerCommand("opencode.addFile", (uri?: Uri) => addFile(uri)),
     commands.registerCommand("opencode.addOpenEditors", () => addOpenEditors()),
-    commands.registerCommand("opencode.newSession", () => host?.send({ type: "opencode/newSession" })),
+    commands.registerCommand("opencode.newSession", () => chat({ type: "newSession", directory: chatDirectory })),
     window.registerWebviewPanelSerializer(PANEL_VIEW_TYPE, {
       // The editor tab a user moved opencode to comes back with the window, instead of vanishing on reload.
       deserializeWebviewPanel: async (panel) => host?.adopt(panel),
@@ -200,7 +219,7 @@ export async function activate(context: ExtensionContext) {
       host?.reload()
       void check(context)
     }),
-    window.onDidChangeActiveColorTheme(() => host?.broadcast({ type: "opencode/theme", theme: theme() })),
+    window.onDidChangeActiveColorTheme(() => broadcast({ type: "theme", theme: theme() })),
     window.tabGroups.onDidChangeTabs(() => pushEditors()),
     window.onDidChangeActiveTextEditor((editor) => {
       if (editor) activeFile = editor.document.uri.fsPath
@@ -219,8 +238,8 @@ export async function activate(context: ExtensionContext) {
 
       clearTimeout(selectionTimer)
       selectionTimer = setTimeout(() => {
-        lastSelection = { path: event.textEditor.document.uri.fsPath, ...range }
-        host?.broadcast({ type: "opencode/context", attachments: [lastSelection], auto: true })
+        lastSelection = selectionAttachment(event.textEditor.document, range)
+        broadcast({ type: "attach", attachments: [lastSelection], auto: true })
       }, SELECTION_DELAY_MS)
     }),
     // A restarted server comes back without any event: retry when the user returns to VS Code.
@@ -257,14 +276,14 @@ export function deactivate() {
 async function connect(context: ExtensionContext, directory: string | undefined): Promise<ServerTarget | undefined> {
   const parsed = parseServerUrl(workspace.getConfiguration("opencode").get<string>("serverUrl", ""))
   if (parsed)
-    return {
+    return (target = {
       url: parsed.url,
       username: parsed.username,
       password: parsed.password ?? (await context.secrets.get(passwordKey(parsed.url))),
-    }
+    })
 
   const server = await ensureLocal(directory ?? homedir())
-  return server && { url: server.url, password: server.password }
+  return (target = server && { url: server.url, password: server.password })
 }
 
 /** Starts OpenCode in this window's folder, once: a second ask joins the spawn already running. */
@@ -331,12 +350,7 @@ function provider(target: WebviewHost): WebviewViewProvider {
   return { resolveWebviewView: (view: WebviewView) => target.resolve(view) }
 }
 
-function receive(context: ExtensionContext, message: HostMessage) {
-  if (message.type === "opencode/credential") {
-    void adoptCredential(context, message)
-    return
-  }
-
+function receive(_context: ExtensionContext, message: HostMessage) {
   if (message.type === "opencode/install") {
     installOpenCode()
     return
@@ -347,41 +361,87 @@ function receive(context: ExtensionContext, message: HostMessage) {
     localInstall = undefined
     stopLocal()
     host?.reload()
-    return
-  }
-
-  if (message.type === "opencode/openFile") {
-    void openFile(message)
-    return
-  }
-
-  if (message.type === "opencode/openExternal") {
-    void env.openExternal(Uri.parse(message.url))
-    return
-  }
-
-  if (message.type === "opencode/pickFiles") {
-    void pickFiles()
-    return
-  }
-
-  if (message.type === "opencode/notify") {
-    void window.showInformationMessage([message.title, message.description].filter(Boolean).join(" — "))
   }
 }
 
-/**
- * The GUI signed in to the configured server by itself, from a server list that outlives an extension
- * rename and its secrets. Keep the password it used, so the status bar checks the same server. A
- * password saved here wins: the GUI may still hold an older one.
- */
-async function adoptCredential(context: ExtensionContext, message: { serverUrl: string; password: string }) {
-  if (typeof message.serverUrl !== "string" || typeof message.password !== "string" || !message.password) return
-  const configured = normalizeServerUrl(workspace.getConfiguration("opencode").get<string>("serverUrl", ""))
-  if (!configured || normalizeServerUrl(message.serverUrl) !== configured) return
-  if (await context.secrets.get(passwordKey(configured))) return
-  await context.secrets.store(passwordKey(configured), message.password)
-  void check(context)
+/** A chat request goes to the sidebar, the one surface `reveal` opens: two GUIs must not both attach. */
+async function chat(event: BridgeEvent) {
+  if (!bridge?.live("sidebar")) pendingChat.push(event)
+  else bridge.push("sidebar", event)
+  await host?.reveal()
+}
+
+/** Editor state every running GUI mirrors. */
+function broadcast(event: BridgeEvent) {
+  for (const surface of SURFACES) bridge?.push(surface, event)
+}
+
+/** A file link the plugin forwards: checked, since any page on this origin could post one. */
+async function openRequest(body: unknown) {
+  const input = body as Partial<OpenRequest> | undefined
+  if (!input || typeof input.path !== "string" || !input.path) return { error: "no path" }
+  const base = typeof input.base === "string" ? input.base.replace(/\/+$/, "") : ""
+  const relative = !input.path.startsWith("/") && !/^[a-z]:[\\/]/i.test(input.path)
+  const selection =
+    input.selection && Number.isInteger(input.selection.start) && Number.isInteger(input.selection.end)
+      ? { start: Math.max(1, input.selection.start), end: Math.max(1, input.selection.end) }
+      : undefined
+  await openFile({
+    root: typeof input.root === "string" ? input.root : (chatDirectory ?? ""),
+    path: relative && base && base !== "." ? `${base}/${input.path}` : input.path,
+    selection,
+  })
+  return {}
+}
+
+/** A web link the plugin forwards: only `http(s):` and `mailto:` leave VS Code for the browser or mail client. */
+function externalRequest(body: unknown) {
+  const url = (body as { url?: unknown } | undefined)?.url
+  if (typeof url !== "string" || !/^(https?:\/\/|mailto:)/i.test(url.trim())) return { error: "not a web link" }
+  void env.openExternal(Uri.parse(url.trim(), true))
+  return {}
+}
+
+/** When each notification was last shown: the sidebar and the editor tab both report the same session. */
+const notified = new Map<string, number>()
+
+const NOTICES: Record<NotifyRequest["kind"], string> = {
+  done: "finished",
+  error: "failed",
+  permission: "needs your permission",
+  question: "has a question for you",
+}
+
+/** A session's news, shown when the chat it happened in is not in front of the user. */
+function notifyRequest(surface: Surface, body: unknown) {
+  const input = body as Partial<NotifyRequest> | undefined
+  const kind = input?.kind
+  if (!kind || !(kind in NOTICES) || typeof input.sessionId !== "string") return { error: "bad notification" }
+  if (window.state.focused && host?.visible(surface)) return {}
+  const key = `${input.sessionId}:${kind}`
+  const now = Date.now()
+  if (now - (notified.get(key) ?? 0) < 5_000) return {}
+  notified.set(key, now)
+  const title = typeof input.title === "string" && input.title.trim() ? `“${input.title.trim().slice(0, 80)}”` : "A session"
+  const text = `OpenCode: ${title} ${NOTICES[kind]}.`
+  const shown = kind === "error" ? window.showWarningMessage(text, "Open") : window.showInformationMessage(text, "Open")
+  void shown.then((choice) => {
+    if (choice) void host?.show(surface)
+  })
+  return {}
+}
+
+/** What the chat gets for an editor's selection: its lines, with their text when only part of the file is shared. */
+function selectionAttachment(document: TextDocument, range: { startLine: number; endLine: number } | undefined): ContextAttachment {
+  const path = document.uri.fsPath
+  if (!range) return { path }
+  const last = document.lineAt(Math.min(range.endLine, document.lineCount) - 1)
+  const text = document.getText(new Range(range.startLine - 1, 0, last.lineNumber, last.text.length))
+  return { path, ...range, text }
+}
+
+function workspaceFolders() {
+  return (workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath.replaceAll("\\", "/"))
 }
 
 /** Attaches the selected lines of the active editor, or the whole file when nothing is selected. */
@@ -389,18 +449,15 @@ async function addSelection() {
   const editor = window.activeTextEditor
   if (!editor) return warnNoFile()
 
-  await host?.send({
-    type: "opencode/context",
-    attachments: [{ path: editor.document.uri.fsPath, ...selectionRange(editor.selection) }],
-  })
+  await chat({ type: "attach", attachments: [selectionAttachment(editor.document, selectionRange(editor.selection))] })
 }
 
 /** Attaches one file: the explorer right-click target, else the active editor's file. */
 async function addFile(uri?: Uri) {
-  const target = uri ?? window.activeTextEditor?.document.uri
-  if (!target || target.scheme === "untitled") return warnNoFile()
+  const file = uri ?? window.activeTextEditor?.document.uri
+  if (!file || file.scheme === "untitled") return warnNoFile()
 
-  await host?.send({ type: "opencode/context", attachments: [{ path: target.fsPath }] })
+  await chat({ type: "attach", attachments: [{ path: file.fsPath }] })
 }
 
 /** Attaches every file open in an editor tab, once each. */
@@ -412,7 +469,7 @@ async function addOpenEditors() {
     return
   }
 
-  await host?.send({ type: "opencode/context", attachments: paths.map((path) => ({ path })) })
+  await chat({ type: "attach", attachments: paths.map((path) => ({ path })) })
 }
 
 /** The files open in editor tabs, once each, and the one in front: what the chat offers to attach. */
@@ -431,8 +488,7 @@ function editorFiles() {
 
 /** Hands the editor's open files to every chat surface, without opening one. */
 function pushEditors() {
-  const files = editorFiles()
-  host?.broadcast({ type: "opencode/editors", paths: files.paths, active: files.active })
+  broadcast({ type: "editors", ...editorFiles() })
 }
 
 /**
@@ -444,19 +500,7 @@ function clearSelection() {
   if (!lastSelection) return
 
   lastSelection = undefined
-  host?.broadcast({ type: "opencode/context", attachments: [], auto: true })
-}
-
-/** Attaches what the user picks in the editor's file dialog: the whole workspace and disk are reachable. */
-async function pickFiles() {
-  const picked = await window.showOpenDialog({
-    canSelectMany: true,
-    openLabel: "Attach",
-    title: "Attach files to the chat",
-  })
-  if (!picked?.length) return
-
-  host?.broadcast({ type: "opencode/context", attachments: picked.map((uri) => ({ path: uri.fsPath })) })
+  broadcast({ type: "attach", attachments: [], auto: true })
 }
 
 function warnNoFile() {

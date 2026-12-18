@@ -1,7 +1,7 @@
-import app from "../../../app/package.json"
+import upstream from "../../../../package.json"
 
 /** The GUI in this extension is built from this app version; `api/info` is compared against it. */
-export const GUI_VERSION = app.version
+export const GUI_VERSION = upstream.version
 
 /** Splits `http://user:pass@host:port` into a fetchable URL and the credentials the server expects. */
 export function parseServerUrl(input: string) {

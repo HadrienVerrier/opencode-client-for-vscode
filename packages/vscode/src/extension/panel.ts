@@ -1,5 +1,6 @@
 import { ViewColumn, commands, window, type Webview, type WebviewPanel, type WebviewView } from "vscode"
-import type { ContextAttachment, HostConfig, HostMessage, PageMessage, SetupState } from "../shared/protocol"
+import type { HostMessage, PageMessage, SetupState } from "../shared/protocol"
+import type { Surface } from "./assets-server"
 import { webviewHtml } from "../shared/webview-html"
 
 /** The editor-tab panel's view type. The extension registers a serializer for it, so the tab returns with the window. */
@@ -13,22 +14,19 @@ export class WebviewHost {
 
   constructor(
     private readonly input: {
-      /** URL the iframe loads: the local asset server, same machine as the webview. */
-      frame: () => Promise<string>
-      config: () => Promise<HostConfig>
+      /** URL a surface's iframe loads: the local asset server, with the server, theme and folder in the query. */
+      frame: (surface: Surface) => Promise<string>
+      /** Whether a server is configured; without one the page opens the server form. */
+      connected: () => Promise<boolean>
       setup: () => Promise<SetupState>
       /** Saves the server form; `error` keeps the form open with the reason. */
       save: (input: { serverUrl: string; password?: string }) => Promise<{ error?: string }>
       message: (message: HostMessage) => void
-      /** Files open in editor tabs, so the chat offers them for a one-click attach. */
-      editors: () => readonly string[]
-      /** The editor selection left in place, for a chat the user had not opened yet. */
-      selection: () => ContextAttachment | undefined
     },
   ) {}
 
   resolve(view: WebviewView) {
-    // Without scripts the relay page cannot answer the GUI's ready handshake, and the frame stays blank.
+    // Without scripts the page can neither load the frame nor show the server form.
     view.webview.options = { enableScripts: true }
     this.view = view
     view.onDidDispose(() => {
@@ -39,6 +37,17 @@ export class WebviewHost {
 
   reveal() {
     return commands.executeCommand("opencode.sidebar.focus")
+  }
+
+  /** Whether a surface is on screen, so a notification about it would repeat what the user sees. */
+  visible(surface: Surface) {
+    return surface === "sidebar" ? !!this.view?.visible : !!this.panel?.visible
+  }
+
+  /** Brings a surface to the front: the sidebar view, or the editor tab. */
+  show(surface: Surface) {
+    if (surface === "panel" && this.panel) return this.panel.reveal()
+    return this.reveal()
   }
 
   async openInEditor() {
@@ -78,30 +87,12 @@ export class WebviewHost {
     await this.flushSetup()
   }
 
-  /** Sends a chat request to the GUI, creating the view first when the user never opened it. */
-  async send(message: PageMessage) {
-    this.pending.push(message)
-    await this.reveal()
-    await this.flush()
-  }
-
-  broadcast(message: PageMessage) {
-    void this.view?.webview.postMessage(message)
-    void this.panel?.webview.postMessage(message)
-  }
-
-  private pending: PageMessage[] = []
-
-  /** Chat requests go to the sidebar, the one surface `reveal` opens; two GUIs must not both attach. */
-  private async flush() {
-    if (!this.view) return
-    for (const message of this.pending.splice(0)) await this.view.webview.postMessage(message)
-  }
-
   private async flushSetup() {
     if (!this.wantsSetup) return
     this.wantsSetup = false
-    this.broadcast({ type: "opencode/setup", ...(await this.input.setup()) })
+    const state = await this.input.setup()
+    void this.view?.webview.postMessage({ type: "opencode/setup", ...state } satisfies PageMessage)
+    void this.panel?.webview.postMessage({ type: "opencode/setup", ...state } satisfies PageMessage)
   }
 
   private async attach(webview: Webview) {
@@ -110,30 +101,23 @@ export class WebviewHost {
       webview.onDidReceiveMessage((message: HostMessage) => void this.receive(webview, message))
     }
 
+    const surface: Surface = webview === this.view?.webview ? "sidebar" : "panel"
     try {
-      // The sidebar paints its own background behind the frame; an editor tab paints the editor's.
-      webview.html = webviewHtml(await this.input.frame(), webview === this.view?.webview ? "sidebar" : "panel")
+      webview.html = webviewHtml(await this.input.frame(surface), surface)
     } catch (cause) {
       webview.html = errorHtml(cause instanceof Error ? cause.message : String(cause))
       return
     }
 
     await this.flushSetup()
-    if (webview === this.view?.webview) await this.flush()
   }
 
   private async receive(webview: Webview, message: HostMessage) {
     if (message.type === "opencode/ready") {
-      const config = await this.input.config()
       // Even with no server the GUI renders its own empty state, so "Hide" on the form is not a blank page.
-      await webview.postMessage({ type: "opencode/config", config })
-      await webview.postMessage({ type: "opencode/editors", paths: this.input.editors() })
-      // A selection made before any chat surface existed lands with the first one that boots.
-      const selection = this.input.selection()
-      if (selection) await webview.postMessage({ type: "opencode/context", attachments: [selection], auto: true })
-      if (!config.serverUrl) {
+      if (!(await this.input.connected())) {
         this.wantsSetup = false
-        await webview.postMessage({ type: "opencode/setup", ...(await this.input.setup()) })
+        await webview.postMessage({ type: "opencode/setup", ...(await this.input.setup()) } satisfies PageMessage)
       }
       return
     }
@@ -146,7 +130,7 @@ export class WebviewHost {
           serverUrl: message.serverUrl,
           hasPassword: false,
           error: result.error,
-        })
+        } satisfies PageMessage)
         return
       }
       this.reload()
@@ -161,7 +145,7 @@ function errorHtml(message: string) {
   return `<!doctype html><html><body style="font-family: sans-serif; padding: 16px; color: #ccc; background: #1e1e1e">
 <p>OpenCode GUI is not built.</p>
 <pre>${escape(message)}</pre>
-<p>Run <code>bun run build:host</code> in <code>packages/vscode</code>.</p>
+<p>Run <code>bun script/build.ts</code> at the repository root.</p>
 </body></html>`
 }
 
