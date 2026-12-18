@@ -156,7 +156,7 @@ index 4be7bb2e..20a2d670 100644
            if (comment.type === "note") return [formatNoteComment(comment)]
  
 diff --git a/packages/app/src/composer/submit.ts b/packages/app/src/composer/submit.ts
-index 73fbae8d..adacc4fa 100644
+index bcb1a194..069fb913 100644
 --- a/packages/app/src/composer/submit.ts
 +++ b/packages/app/src/composer/submit.ts
 @@ -9,7 +9,6 @@ import {
@@ -176,14 +176,14 @@ index 73fbae8d..adacc4fa 100644
  import { getDirectory, getFilename } from "@opencode/util/path"
  import { setCursorPosition } from "./editor/dom"
  import { blobDataUrl, resolveBlobUrl } from "@/runtime/persistence/drafts"
-@@ -631,7 +630,7 @@ function handoffMessage(
-     }),
-     metadata: {
-       displayText: text,
--      attachments: pathAttachmentReferences(value.prompt, attachmentMentions),
-+      attachments: attachmentReferences(value),
-       comments: value.context.flatMap((item): PromptComment[] => {
-         if (item.type === "quote") return [quoteComment(item)]
+@@ -637,7 +636,7 @@ function handoffMessage(
+ 
+   const baseMetadata = {
+     displayText: text,
+-    attachments: pathAttachmentReferences(value.prompt, attachmentMentions),
++    attachments: attachmentReferences(value),
+     comments: value.context.flatMap((item): PromptComment[] => {
+       if (item.type === "quote") return [quoteComment(item)]
  
 diff --git a/packages/app/src/new-session/screen.tsx b/packages/app/src/new-session/screen.tsx
 index b6bf5879..9ed3cd40 100644
@@ -1117,11 +1117,11 @@ index 162ce0bc..b8814ca6 100644
  }
  
 diff --git a/packages/session-ui/src/message/message-content.tsx b/packages/session-ui/src/message/message-content.tsx
-index b0fcf2c4..d59063b7 100644
+index dcf17d17..77e2d27c 100644
 --- a/packages/session-ui/src/message/message-content.tsx
 +++ b/packages/session-ui/src/message/message-content.tsx
-@@ -516,7 +516,7 @@ export function CurrentUserMessageDisplay(props: {
-       <div data-slot="user-message-attachments">
+@@ -548,7 +548,7 @@ export function CurrentUserMessageDisplay(props: {
+         </For>
          <For each={references()}>
            {(file) => (
 -            <AttachmentCard title={file.name} hover={file.path}>
@@ -1129,7 +1129,7 @@ index b0fcf2c4..d59063b7 100644
                {typeLabel(file.name, file.mime, i18n.t("ui.common.file"))}
              </AttachmentCard>
            )}
-@@ -765,6 +765,15 @@ function UserMessageFold(props: {
+@@ -797,6 +797,15 @@ function UserMessageFold(props: {
    )
  }
  

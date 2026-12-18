@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- The GUI embedded is OpenCode 2.5.1; the status bar's version check follows it.
+
 ## 0.2.4
 
 - The GUI embedded is OpenCode 2.5.0; the status bar's version check follows it.
